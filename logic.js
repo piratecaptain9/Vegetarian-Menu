@@ -77,7 +77,8 @@ const jin = x => x < 60 ? (x / 37.5).toFixed(1).replace(/\.0$/, '') + ' 兩' : (
 const MENU_CFG = { base: 500, step: 2, max: 20, buffer: 10, soup: 250, shares: { 時蔬: 30, 手路菜: 25, 主食: 25, 炸物: 10, 涼菜: 10 } };
 /* 一份 3 公斤以上的主食視為湯麵或粥，以碗計算（一份 = 10 碗） */
 const isBowl = d => d.c === '主食' && d.w >= 3000;
-function planMenu(M, details) {
+const monthOf = date => Number(String(date || '').split('-')[1]) || taipeiMonth();
+function planMenu(M, details, ings) {
   const cfg = { ...MENU_CFG, ...(M.cfg || {}) }, n = Math.max(1, M.n || 1), warns = [], rows = M.dishes.map(x => ({ ...x, d: details[x.id] }));
   const live = rows.filter(r => r.d), buf = 1 + cfg.buffer / 100; let perPerson = 0;
   if (M.mode === 'T') live.forEach(r => { r.w = r.lock || r.d.w * (n + (M.spare || 0)); });
@@ -105,6 +106,8 @@ function planMenu(M, details) {
   if (live.some(r => isBowl(r.d)) && live.some(r => r.d.c === '湯品')) warns.push('已經有湯麵或粥，又另外選了湯品，湯類可能偏多。');
   const off = live.filter(r => !r.d.mode.includes(M.mode)); if (off.length) warns.push(`${off.map(r => r.d.n).join('、')}沒有標示適合${M.mode === 'T' ? '桌菜' : '自助式'}。`);
   const blank = live.filter(r => !Object.keys(needs(r.id, 1, details)).length); if (blank.length) warns.push(`${blank.map(r => r.d.n).join('、')}還沒有用料，採購量不會計入。`);
+  if (ings) { const m = monthOf(M.date), late = live.map(r => [r, r.d.ing[0] && ings[r.d.ing[0][0]]]).filter(([, i]) => i && i.m.length && !i.m.includes(m));
+    if (late.length) warns.push(`${m} 月不是這些主要食材的產季：${late.map(([r, i]) => `${i.n}（${r.d.n}，產季 ${monthText(i.m)}）`).join('、')}。可能較貴或買不到。`); }
   const draft = live.filter(r => r.d.st !== 'ok'); if (draft.length) warns.push(`有 ${draft.length} 道料理還是草稿，正式辦桌前請先試做。`);
   if (rows.length > live.length) warns.push('有料理已被刪除，請編輯菜單後移除。');
   const need = {}; live.forEach(r => needs(r.id, r.f, details, need));
@@ -161,5 +164,5 @@ function checkImport(sheets, ings, dishes, sets, newId) {
   good.filter(x => x.probs.length).forEach(x => errors.push(`料理「${x.d.n}」：${x.probs.join('；')}`));
   return { dishes: good.filter(x => !x.probs.length).map(x => x.d), ings: newIngs, errors, skipped };
 }
-g.VMLogic = { parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
+g.VMLogic = { monthOf, parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
 })(typeof window === 'undefined' ? globalThis : window);

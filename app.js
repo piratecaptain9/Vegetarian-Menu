@@ -250,7 +250,7 @@ async function viewMenu(id) {
   const my = ++seq; shell('<p>載入中…</p>'); let M, D;
   try { M = await S.menu(id); D = await loadAll(M); } catch (e) { if (my === seq) errCard(e); return; }
   if (my !== seq) return;
-  const P = L.planMenu(M, D); cur = { M };
+  const P = L.planMenu(M, D, S.ings); cur = { M };
   shell(`<button class="back noprint" data-a="back">← 返回</button><div class="head"><h1>${esc(M.title)}</h1><div class="end noprint">${S.can.shop() ? `<button class="main" data-a="go" data-v="#/shop/${encodeURIComponent(id)}">採購清單</button>` : ''}${S.can.cook() ? `<button data-a="go" data-v="#/medit/${encodeURIComponent(id)}">編輯</button><button data-a="go" data-v="#/mcopy/${encodeURIComponent(id)}">複製</button>` : ''}<button data-a="print">列印</button></div></div>
   <p>${dateText(M.date)}・${MN[M.mode]}・${M.n} ${UNIT[M.mode]}${M.spare ? `，另備 ${M.spare} 桌` : ''}</p>${S.can.cook() ? warnHtml(P.warns) : ''}
   <section class="card">${sumHtml(M, P)}<table><thead><tr><th>料理</th><th>成品量</th></tr></thead><tbody>${byCat(P.rows).map(r => r.d ? `<tr><td><a href="#/dish/${encodeURIComponent(r.id)}">${esc(r.d.n)}</a><br><span class="s">${esc(r.d.c)}</span></td><td>${amount(r, M)}</td></tr>` : `<tr><td>已刪除的料理</td><td></td></tr>`).join('')}</tbody></table>${M.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(M.note)}</p>` : ''}</section>`);
@@ -266,7 +266,7 @@ async function viewMedit(id, copy) {
   const isNew = copy || id === 'new'; if (copy) { M.id = ''; M.date = today(); M.title += '（複製）'; }
   cur = { M, D, isNew, baseR: isNew ? 0 : S.menus[id].r }; const g = { ...L.MENU_CFG, ...M.cfg }, sh = g.shares;
   shell(`<button class="back noprint" data-a="back">← 返回</button><h1>${isNew ? '新增菜單' : '編輯菜單'}</h1><form data-f="menu"><section class="card"><label>菜單名稱<input name="title" required maxlength="40" value="${esc(M.title)}" placeholder="例如：新春聯誼午餐"></label>
-  <div class="f4"><label>日期<input name="date" type="date" required value="${esc(M.date)}"></label><label>用餐模式<select name="mode" data-c="mmode">${opts([['T', '桌菜'], ['B', '自助式']], M.mode)}</select></label>
+  <div class="f4"><label>日期<input name="date" type="date" required value="${esc(M.date)}" data-i="mset"></label><label>用餐模式<select name="mode" data-c="mmode">${opts([['T', '桌菜'], ['B', '自助式']], M.mode)}</select></label>
   <label><span id="nl">${M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'}</span><input name="n" type="number" min="1" max="5000" step="1" required value="${M.n}" data-i="mset" inputmode="numeric"></label><label id="spare" ${M.mode === 'B' ? 'hidden' : ''}>備用桌<input name="spare" type="number" min="0" max="100" step="1" value="${M.spare || 0}" data-i="mset" inputmode="numeric"></label></div></section>
   <section class="card"><div class="head"><h2 style="margin:0">料理</h2><div class="end"><button type="button" class="main" data-a="pickDish">加入料理</button></div></div><div id="mrows"></div></section>
   <section class="card" id="cfg" ${M.mode === 'T' ? 'hidden' : ''}><details><summary>自助式份量設定</summary><p class="s">菜色越多，每道的建議量會自動減少。這些是起始值，可依實際剩量調整。</p><div class="f4">
@@ -277,20 +277,21 @@ async function viewMedit(id, copy) {
 }
 function drawRows() {
   const { M, D } = cur; if (!M.dishes.length) { $('#mrows').innerHTML = '<p class="s">還沒有料理，請按「加入料理」。</p>'; return; }
-  const P = L.planMenu(M, D), B = M.mode === 'B';
+  const P = L.planMenu(M, D, S.ings), B = M.mode === 'B', mo = L.monthOf(M.date);
   $('#mrows').innerHTML = sumHtml(M, P) + warnHtml(P.warns) + byCat(P.rows).map(r => { const n = r.d ? esc(r.d.n) : '已刪除的料理', k = esc(r.id);
-    return `<div class="mrow ${B ? '' : 'tb'}"><div><b>${n}</b> <span class="s">${r.d ? esc(r.d.c) : ''}${r.d && L.isBowl(r.d) ? `・約 ${Math.round(r.f * 10)} 碗` : ''}</span></div>
+    return `<div class="mrow ${B ? '' : 'tb'}"><div><b>${n}</b> ${S.dishes[r.id] && L.inSeason(S.dishes[r.id], S.ings, mo) ? '<span class="t o">當季</span> ' : ''}<span class="s">${r.d ? esc(r.d.c) : ''}${r.d && L.isBowl(r.d) ? `・約 ${Math.round(r.f * 10)} 碗` : ''}</span></div>
     ${B ? (r.kind === 'bowl' ? `<label>幾成的人拿<select data-c="mpct" data-id="${k}">${opts([30, 40, 50, 60, 70, 80, 90, 100].map(x => [x, x / 10 + ' 成']), r.pct || 60)}</select></label>` : `<label>受歡迎程度<select data-c="mpop" data-id="${k}">${opts([[1.3, '熱門'], [1, '一般'], [.7, '冷門']], r.pop || 1)}</select></label>`) : ''}
     <label>成品公斤${r.lock ? '（已鎖定）' : ''}<input type="number" min="0" step="any" value="${r.d ? +(r.w / 1000).toFixed(1) : ''}" data-c="mlock" data-id="${k}" aria-label="${n}成品公斤"></label><button type="button" data-a="mrm" data-id="${k}" aria-label="移除${n}">✕</button></div>`; }).join('')
     + '<p class="s" style="margin-top:10px">直接改公斤數會鎖定那道料理，其他料理自動重算；清空就恢復自動計算。</p>';
 }
 function readSet() {
   const f = $('[data-f=menu]').elements, M = cur.M, num = (k, d) => { const v = Number(f[k].value); return f[k].value !== '' && v >= 0 ? v : d; };
+  if (f.date.value) M.date = f.date.value;
   M.n = Math.max(1, Math.floor(num('n', M.n))); M.spare = M.mode === 'T' ? Math.floor(num('spare', 0)) : 0;
   if (M.mode === 'B') { const g = L.MENU_CFG; M.cfg = { shares: Object.fromEntries(Object.keys(g.shares).map((k, i) => [k, num('s_' + i, g.shares[k])])) }; ['base', 'step', 'max', 'buffer', 'soup'].forEach(k => { M.cfg[k] = num('g_' + k, g[k]); }); }
 }
 function pickList() {
-  const q = $('#pq').value.trim(), c = $('#pc').value, m = L.taipeiMonth(), has = new Set(cur.M.dishes.map(x => x.id));
+  const q = $('#pq').value.trim(), c = $('#pc').value, m = L.monthOf(cur.M.date), has = new Set(cur.M.dishes.map(x => x.id));
   let a = (q ? L.search(q, S.ings, S.dishes).dishes : Object.values(S.dishes)).filter(d => d.c !== '高湯醬料' && d.mode.includes(cur.M.mode) && (!c || d.c === c) && !has.has(d.id));
   a.sort((x, y) => VMSeed.cats.indexOf(x.c) - VMSeed.cats.indexOf(y.c) || L.inSeason(y, S.ings, m) - L.inSeason(x, S.ings, m));
   $('#plist').innerHTML = a.map(d => `<label><input type="checkbox" data-c="ptick" value="${esc(d.id)}" ${cur.pick.has(d.id) ? 'checked' : ''}><span>${esc(d.n)}</span><span class="end"><span class="s">${esc(d.c)}</span>${L.inSeason(d, S.ings, m) ? '<span class="t o">當季</span>' : ''}</span></label>`).join('') || '<p class="s">沒有符合的料理。</p>';
@@ -357,7 +358,7 @@ const ACT = {
   delDish: b => { const id = cur.d.id, by = Object.values(S.dishes).filter(d => d.s.includes(id)); if (by.length) return void ($('#err').textContent = `「${by.map(d => d.n).join('、')}」包含這道料理，請先從那裡移除`);
     if (confirm(`確定刪除「${cur.d.n}」？刪除後無法復原。`)) busy(b, async () => { await S.be.deleteDish(id, S.packOf[id]); await S.sync(); trail = [{ h: here(), y: 0 }]; swap('#/dishes'); toast('已刪除'); }, $('#err')); },
   morePast: b => { pastN += 20; viewMenus(b.dataset.v); }, mrm: b => { cur.M.dishes = cur.M.dishes.filter(x => x.id !== b.dataset.id); drawRows(); },
-  pickDish: () => { cur.pick = new Set(); $('#dlg').innerHTML = `<h2>加入料理</h2><div class="f4" style="grid-template-columns:2fr 1fr"><label>食材或料理名稱<input type="search" id="pq" data-i="pick"></label><label>類別<select id="pc" data-c="pick">${opts([['', '全部'], ...VMSeed.cats.filter(c => c !== '高湯醬料').map(c => [c, c])], '')}</select></label></div><div class="pick" id="plist"></div><p class="err" id="derr" role="alert"></p><div class="acts"><button class="main" data-a="addPick" id="pcount"></button><button data-a="close">取消</button></div>`; pickList(); $('#dlg').showModal(); },
+  pickDish: () => { cur.pick = new Set(); $('#dlg').innerHTML = `<h2>加入料理</h2><p class="s">依菜單日期，標示 ${L.monthOf(cur.M.date)} 月的當季料理。</p><div class="f4" style="grid-template-columns:2fr 1fr"><label>食材或料理名稱<input type="search" id="pq" data-i="pick"></label><label>類別<select id="pc" data-c="pick">${opts([['', '全部'], ...VMSeed.cats.filter(c => c !== '高湯醬料').map(c => [c, c])], '')}</select></label></div><div class="pick" id="plist"></div><p class="err" id="derr" role="alert"></p><div class="acts"><button class="main" data-a="addPick" id="pcount"></button><button data-a="close">取消</button></div>`; pickList(); $('#dlg').showModal(); },
   addPick: b => busy(b, async () => { const c = cur; for (const id of c.pick) await S.details(id, c.D); c.pick.forEach(id => c.M.dishes.push({ id })); c.dirty = true; $('#dlg').close(); drawRows(); }, $('#derr')),
   delMenu: b => { if (confirm(`確定刪除「${cur.M.title}」和它的採購紀錄？刪除後無法復原。`)) busy(b, async () => { await S.be.deleteMenu(cur.M.id); await S.sync(); trail = [{ h: here(), y: 0 }]; swap('#/menus'); toast('已刪除'); }, $('#err')); },
   ing: b => ingDialog(b.dataset.v), close: () => $('#dlg').close(),
