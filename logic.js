@@ -113,5 +113,56 @@ function planMenu(M, details) {
   const need = {}; live.forEach(r => needs(r.id, r.f, details, need));
   return { rows, warns, need, perPerson };
 }
-g.VMLogic = { MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
+/* ---------- 批次匯入檢查：只整理與驗證，不寫入 ---------- */
+function parseMonths(s) {
+  const all = [...Array(12)].map((_, i) => i + 1), t = String(s || '').replace(/[月\s]/g, ''); if (!t || t === '全年') return all;
+  const out = new Set();
+  for (const part of t.split(/[,，、]/)) { const m = part.match(/^(\d{1,2})(?:[~～\-–—到至](\d{1,2}))?$/); if (!m) return null;
+    let a = +m[1]; const b = m[2] ? +m[2] : a; if (a < 1 || a > 12 || b < 1 || b > 12) return null; for (;;) { out.add(a); if (a === b) break; a = a % 12 + 1; } }
+  return [...out].sort((x, y) => x - y);
+}
+function checkImport(sheets, ings, dishes, sets, newId) {
+  const errors = [], skipped = [], fail = m => { throw Object.assign(new Error(m), { friendly: true }); };
+  const table = (name, need, must) => {
+    const rows = sheets[name]; if (!rows) { if (must) fail(`找不到「${name}」工作表，請使用範本的格式`); return []; }
+    const h = rows.findIndex(r => need.every(k => r.includes(k))); if (h < 0) { if (must || rows.some(r => r.some(Boolean))) fail(`「${name}」工作表缺少欄位：${need.join('、')}`); return []; }
+    return rows.slice(h + 1).filter(r => r.some(Boolean)).map(r => Object.fromEntries(rows[h].map((k, i) => [k, r[i] || '']))).filter(r => !/^範例/.test(r[need[0]]));
+  };
+  const D = table('料理', ['名稱', '類別', '成品重量（克）'], true), U = table('用料', ['料理名稱', '食材', '淨重（克）'], true), N = table('新食材', ['名稱', '分類'], false), B = table('內含料理', ['料理名稱', '內含料理', '倍數'], false);
+  if (D.length > 200) fail('一次最多匯入 200 道，請分成幾個檔案');
+  const num = s => Number(String(s).replace(/,/g, '')), pool = Object.values(ings), newIngs = [], prices = {};
+  const find = (n, list) => list.find(i => norm(i.n) === norm(n)) || (a => a.length === 1 ? a[0] : null)(list.filter(i => i.a.some(x => norm(x) === norm(n))));
+  N.forEach(r => { const n = r['名稱'], a = (r['別名'] || '').split(/[,，、]/).map(x => x.trim()).filter(Boolean), bad = m => errors.push(`新食材「${n || '未填名稱'}」：${m}`);
+    if (!n) return bad('沒有名稱'); if (FORBID.test([n, ...a].join())) return bad('屬於五辛或洋蔥，不能加入');
+    if (find(n, pool)) return void skipped.push(`食材「${n}」已經有了，沿用現有資料`);
+    if (newIngs.some(i => norm(i.n) === norm(n))) return bad('在檔案裡重複出現');
+    if (!sets.ingCats.includes(r['分類'])) return bad(`分類「${r['分類']}」不正確`);
+    const m = parseMonths(r['產季']), y = r['可食率（%）'] ? num(r['可食率（%）']) : 100, p = r['每台斤價格'] ? num(r['每台斤價格']) : 0, t = r['標籤'] || '';
+    if (!m) return bad('產季格式不正確，請寫成「11月至4月」或「全年」'); if (!(y >= 1 && y <= 100)) return bad('可食率要在 1 到 100 之間'); if (!(p >= 0)) return bad('價格不是數字');
+    const i = { id: newId('i'), n, a, c: r['分類'], m, y, t: (/蛋/.test(t) ? 'E' : '') + (/奶/.test(t) ? 'D' : '') + (/查/.test(t) ? 'C' : '') };
+    newIngs.push(i); if (p) prices[i.id] = { p: p / .6, src: 'est', d: '' }; });
+  const every = [...pool, ...newIngs], seen = new Set(); let good = [];
+  const names = new Set(D.map(r => norm(r['名稱'])));
+  [['用料', U], ['內含料理', B]].forEach(([s, rows]) => [...new Set(rows.map(r => r['料理名稱']))].forEach(n => { if (!names.has(norm(n))) errors.push(`「${s}」工作表的「${n || '未填料理名稱'}」不在「料理」工作表裡`); }));
+  D.forEach(r => { const n = r['名稱'], probs = [], id = newId('x'), mode = { '': 'TB', 兩者: 'TB', 桌菜: 'T', 自助式: 'B', '桌菜、自助式': 'TB' }[r['模式'] || ''], w = num(r['成品重量（克）']);
+    if (!n) return void errors.push('「料理」工作表有一列沒有名稱');
+    if (Object.values(dishes).some(d => norm(d.n) === norm(n))) return void skipped.push(`料理「${n}」已經有了，不會覆蓋`);
+    if (seen.has(norm(n))) return void errors.push(`料理「${n}」在檔案裡重複出現`); seen.add(norm(n));
+    const steps = (r['做法'] || '').split('\n').map(x => x.trim().replace(/^\d+\s*[.、．)）]\s*/, '')).filter(Boolean), url = r['參考連結'] || '';
+    if (n.length > 40) probs.push('名稱太長'); if (FORBID.test(n + steps.join())) probs.push('名稱或做法提到五辛或洋蔥'); if (!sets.cats.includes(r['類別'])) probs.push(`類別「${r['類別']}」不正確`); if (!mode) probs.push(`模式「${r['模式']}」不正確`);
+    if (!(w > 0)) probs.push('成品重量沒有填或不是數字'); if (url && !/^https?:\/\//.test(url)) probs.push('參考連結要以 http 或 https 開頭');
+    const ing = []; U.filter(u => norm(u['料理名稱']) === norm(n)).forEach(u => { const k = u['食材'], g = num(u['淨重（克）']);
+      if (FORBID.test(k)) return probs.push(`用料「${k}」屬於五辛或洋蔥`); const i = find(k, every); if (!i) return probs.push(`食材庫沒有「${k || '未填'}」`);
+      if (!(g > 0)) return probs.push(`「${k}」沒有填重量`); if (ing.some(x => x[0] === i.id)) return probs.push(`「${k}」重複了`); ing.push([i.id, g]); });
+    const subs = B.filter(b => norm(b['料理名稱']) === norm(n)).map(b => [b['內含料理'], num(b['倍數'])]);
+    if (!ing.length && !subs.length) probs.push('沒有用料');
+    good.push({ d: { id, n, c: r['類別'], mode, w, ing, sub: [], steps, note: r['備註'] || '', url, st: r['狀態'] === '已試做' ? 'ok' : 'draft', ph: 0 }, subs, probs }); });
+  for (let again = true; again;) { again = false; const ok = good.filter(x => !x.probs.length);
+    ok.forEach(x => { x.d.sub = []; x.subs.forEach(([k, f]) => { const t = Object.values(dishes).find(d => norm(d.n) === norm(k)) || (ok.find(o => norm(o.d.n) === norm(k) && !o.probs.length) || {}).d;
+      if (!t) x.probs.push(`找不到可用的內含料理「${k}」`); else if (!(f > 0)) x.probs.push(`內含料理「${k}」沒有填倍數`); else x.d.sub.push([t.id, f]); }); if (x.probs.length) again = true; });
+    if (!again) { const all = { ...dishes }; ok.forEach(x => { all[x.d.id] = summary(x.d, 1); }); ok.forEach(x => { if (makesCycle(x.d.id, x.d.sub.map(s => s[0]), all)) { x.probs.push('內含料理互相包含'); again = true; } }); } }
+  good.filter(x => x.probs.length).forEach(x => errors.push(`料理「${x.d.n}」：${x.probs.join('；')}`));
+  return { dishes: good.filter(x => !x.probs.length).map(x => x.d), ings: newIngs, prices, errors, skipped };
+}
+g.VMLogic = { parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
 })(typeof window === 'undefined' ? globalThis : window);

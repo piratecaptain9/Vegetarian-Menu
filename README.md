@@ -51,5 +51,6 @@
 | `seed.js` | 首批食材與料理 |
 | `logic.js` | 搜尋、用量和成本計算 |
 | `store.js` | 資料讀寫、快取和版本檢查 |
+| `xlsx.js`、`import-template.xlsx` | 讀取 Excel 與批次匯入範本 |
 | `app.js` | 畫面與操作 |
 | `firestore.rules` | 資料庫安全規則 |

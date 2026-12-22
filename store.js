@@ -49,6 +49,16 @@ function putMenu(m, baseR, items) {
   items[m.id] = { id: m.id, t: m.title, d: m.date, mode: m.mode, n: m.n, k: m.dishes.length, r: baseR + 1 }; return items;
 }
 
+/* 批次匯入：把新料理補進最後一包，滿 100 道就開新的一包。用的是裝置上的資料，寫入前會再確認版本 */
+function batchPacks(b) {
+  const packs = {}, ids = Object.keys(S.ver).filter(k => /^d\d+$/.test(k)).map(k => +k.slice(1)); let no = ids.length ? Math.max(...ids) : 0;
+  const load = k => packs[k] || (packs[k] = Object.fromEntries(Object.values(S.dishes).filter(d => S.packOf[d.id] === k).map(d => [d.id, d])));
+  b.dishes.forEach(d => { if (Object.keys(load('d' + no)).length >= PACK_MAX) no++; load('d' + no)[d.id] = L.summary(d, 1); });
+  if (b.ings.length) packs.ing = { ...S.ings, ...Object.fromEntries(b.ings.map(i => [i.id, i])) };
+  const prices = Object.keys(b.prices).length ? { ...S.prices, ...b.prices } : null;
+  return { packs, prices, keys: [...Object.keys(packs), ...(prices ? ['cost'] : [])] };
+}
+
 /* ================= 示範模式 ================= */
 function demoBackend() {
   const KEY = 'vm-demo-data'; let db;
@@ -75,6 +85,7 @@ function demoBackend() {
     async deleteMenu(id) { delete db.packs.menus[id]; delete db.menus[id]; delete db.shop[id]; db.ver = bump(db.ver, 'menus'); save(); },
     async setShop(id, k, ing, v) { const s = db.shop[id] = db.shop[id] || {}; s[k] = { ...s[k], [ing]: v }; save(); },
     async importSeed() { db = { ...seed(), menus: {}, shop: {} }; db.ver.ing = db.ver.cost = db.ver.d0 = db.ver.menus = Date.now(); db.packs.menus = {}; save(); },
+    async importBatch(b) { const o = batchPacks(b); Object.assign(db.packs, copy(o.packs)); b.dishes.forEach(d => { db.dishes[d.id] = copy(d); }); if (o.prices) db.prices = copy(o.prices); o.keys.forEach(k => { db.ver = bump(db.ver, k); }); save(); },
     listUsers: async () => [], setRole: async () => {}
   };
 }
@@ -148,6 +159,15 @@ function fireBackend() {
       b.set(ref('packs', 'ing'), packDoc(s.ings)); b.set(ref('packs', 'd0'), packDoc(d0)); b.set(ref('private', 'prices'), packDoc(s.prices));
       b.set(ref('meta', 'version'), { ing: 1, cost: 1, d0: 1 }); await b.commit();
     },
+    importBatch: b => F.runTransaction(db, async t => {
+      const v = await version(t), changed = Object.keys({ ...v, ...S.ver }).some(k => k !== 'menus' && v[k] !== S.ver[k]);
+      if (changed) throw fail('資料剛被其他人更新過，沒有匯入。請重新選擇檔案再試一次');
+      if (Object.keys(b.prices).length && !S.prices) throw fail('價格資料還沒載入，請重新整理後再試');
+      const o = batchPacks(b);
+      b.dishes.forEach(d => t.set(ref('dishes', d.id), { json: JSON.stringify(d) }));
+      Object.entries(o.packs).forEach(([k, x]) => t.set(ref('packs', k), packDoc(x)));
+      if (o.prices) t.set(ref('private', 'prices'), packDoc(o.prices));
+      t.update(ref('meta', 'version'), Object.fromEntries(o.keys.map(k => [k, (v[k] || 0) + 1]))); }),
     async listUsers() { const s = await F.getDocs(F.query(F.collection(db, 'users'), F.limit(100))); countRead(s.size + 1); return s.docs.map(d => ({ uid: d.id, ...d.data() })); },
     setRole: (uid, role) => { countRead(1); return F.updateDoc(ref('users', uid), { role }); }
   };

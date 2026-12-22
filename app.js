@@ -326,6 +326,8 @@ function drawShop() {
 function viewAdmin() {
   if (!S.can.admin()) return shell('<div class="card"><p>只有管理者可以使用這個頁面。</p></div>');
   shell(`<h1>管理</h1><section class="card"><h2>首批資料</h2>${S.demo ? '<p>將示範資料恢復成原始內容，你在示範模式做的修改會清除。</p><button data-a="seed">恢復原始資料</button>' : S.empty ? '<p>匯入 95 種食材和 65 道料理草稿。價格與產季是預估值，匯入後可以修改。</p><button class="main" data-a="seed">匯入首批資料</button>' : `<p>資料庫已有 ${Object.keys(S.ings).length} 種食材、${Object.keys(S.dishes).length} 道料理。</p>`}</section>
+  ${S.empty ? '' : `<section class="card"><h2>批次匯入料理</h2><p>選擇 Excel 檔（.xlsx），系統會先檢查並列出結果，按下「匯入」才會寫入。同名的料理和食材不會被覆蓋。</p>
+  <div class="acts"><label class="btn">選擇 Excel 檔<input type="file" accept=".xlsx" data-c="xlsx"></label><a class="btn" href="import-template.xlsx" download="料理匯入範本.xlsx">下載空白範本</a></div><p class="err" id="ierr" role="alert"></p><div id="iprev" aria-live="polite"></div></section>`}
   <section class="card"><h2>工作帳號</h2>${S.demo ? '<p class="s">連接 Firebase 後，可以在這裡核准廚房和採購帳號。</p>' : '<p class="s">帳號名單只在按下按鈕時讀取，最多顯示 100 人。</p><button data-a="users">載入帳號名單</button><div id="users"></div>'}</section>
   <section class="card"><h2>資料庫用量</h2><p>這台裝置今天約${S.demo ? '會用' : '用了'} ${S.reads()} 次讀取。所有使用者合計的免費額度是每天 50,000 次。</p><p class="s">實際總用量請看 Firebase 主控台的 Firestore「用量」頁。</p></section>`);
 }
@@ -348,6 +350,8 @@ function swap(h) { trail.pop(); if (here() === h) { trail.push({ h, y: 0 }); ren
 const leave = h => trail.length > 1 && trail[trail.length - 2].h === h ? history.back() : swap(h);
 const goto = h => { if (location.hash === h) render(); else location.hash = h; };
 const ACT = {
+  doImport: b => busy(b, async () => { const r = cur.batch; await S.be.importBatch(r); cur.batch = null; await S.sync(); if (route()[0] !== 'admin') return; viewAdmin();
+    $('#iprev').innerHTML = `<p><b>匯入完成：</b>${r.dishes.length} 道料理、${r.ings.length} 種食材。<a href="#/dishes">查看料理</a></p>`; }, $('#ierr')),
   back: () => { if (cur && cur.dirty && ['edit', 'medit', 'mcopy'].includes(route()[0]) && !confirm('還沒儲存，確定離開嗎？剛才修改的內容會消失。')) return; trail.length > 1 ? history.back() : swap(parent()); },
   leave: b => leave(b.dataset.v),
   rmPhoto: () => { cur.photo = cur.d.ph ? null : undefined; drawPhoto(null, cur.d.ph ? '儲存後會移除照片' : '還沒有照片'); },
@@ -375,7 +379,14 @@ const ACT = {
 const INPUT = { mset: () => { readSet(); drawRows(); }, pick: pickList, home: e => { homeQ = e.value; $('#res').innerHTML = homeResult(); }, dq: e => { F.q = e.value; $('#res').innerHTML = dishResult(); }, iq: e => { IF.q = e.value; $('#res').innerHTML = ingResult(); },
   scale: e => { const n = Math.floor(Number(e.value)); if (n >= 1 && n <= 2000) { scale.n = n; $('#use').innerHTML = useTable(); } } };
 const row = e => cur.M.dishes.find(x => x.id === e.dataset.id);
+const lines = (t, a) => a.length ? `<details ${a.length <= 8 || t.startsWith('有問題') ? 'open' : ''}><summary>${t}（${a.length}）</summary><ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
 const CHANGE = {
+  xlsx: async e => { const f = e.files[0]; if (!f) return; $('#iprev').innerHTML = '<p class="s">檢查中…</p>';
+    const ok = await busy(e, async () => { const sheets = await VMXlsx(f); await S.sync(); if (S.stale) throw Object.assign(new Error('目前連不上資料庫，請稍後再匯入'), { friendly: true });
+      const r = L.checkImport(sheets, S.ings, S.dishes, VMSeed, newId); cur = { batch: r }; const n = r.dishes.length, m = r.ings.length;
+      $('#iprev').innerHTML = `<p><b>${esc(f.name)}</b>：可以匯入 ${n} 道料理、${m} 種新食材。</p>${lines('有問題，不會匯入', r.errors)}${lines('已經存在，會略過', r.skipped)}${lines('要匯入的料理', r.dishes.map(d => `${d.n}（${d.c}）`))}${lines('要新增的食材', r.ings.map(i => i.n))}
+      ${n || m ? `<button class="main" data-a="doImport" style="margin-top:10px">匯入 ${[n ? n + ' 道料理' : '', m ? m + ' 種食材' : ''].filter(Boolean).join('、')}</button>` : '<p>沒有可以匯入的內容。</p>'}`; return true; }, $('#ierr'));
+    if (!ok && $('#iprev')) $('#iprev').innerHTML = ''; e.value = ''; },
   photo: async e => { const f = e.files[0], c = cur, save = $('form button.main'); if (!f) return; save.disabled = true; $('#photo').textContent = '壓縮中…'; $('#err').textContent = '';
     try { const s = await shrink(f); if (cur !== c) return; c.photo = s; drawPhoto(s); }
     catch (x) { if (cur !== c) return; $('#err').textContent = msg(x); if (c.photo || !c.d.ph) drawPhoto(c.photo, '還沒有照片'); else if (c.photo === null) drawPhoto(null, '儲存後會移除照片'); else loadPhoto(c.d.id, seq); }
@@ -422,7 +433,7 @@ window.addEventListener('hashchange', () => {
   render(); window.scrollTo(0, y);
 });
 /* 離開超過 10 分鐘再回來才檢查新版本；編輯中不打斷 */
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && Date.now() - S.lastCheck > 6e5 && !['edit', 'medit', 'mcopy'].includes(route()[0]) && !$('#dlg').open) S.sync().then(render).catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && Date.now() - S.lastCheck > 6e5 && !['edit', 'medit', 'mcopy', 'admin'].includes(route()[0]) && !$('#dlg').open) S.sync().then(render).catch(() => {}); });
 
 S.be.init(async (u, err) => {
   S.user = u;
