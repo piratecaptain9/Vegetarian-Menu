@@ -43,6 +43,12 @@ async function putDish(d, baseR, ver, packId, fetchPack) {
   return { packId, items, r: cur.r + 1 };
 }
 
+/* 菜單摘要；完整內容點開才讀 */
+function putMenu(m, baseR, items) {
+  const cur = items[m.id]; if ((cur ? cur.r : 0) !== baseR) throw fail('這份菜單剛被其他人修改過，請重新整理後再編輯');
+  items[m.id] = { id: m.id, t: m.title, d: m.date, mode: m.mode, n: m.n, k: m.dishes.length, r: baseR + 1 }; return items;
+}
+
 /* ================= 示範模式 ================= */
 function demoBackend() {
   const KEY = 'vm-demo-data'; let db;
@@ -50,18 +56,25 @@ function demoBackend() {
     return { ver: { ing: 1, cost: 1, d0: 1 }, packs: { ing: s.ings, d0 }, prices: s.prices, dishes: s.dishes }; };
   try { db = JSON.parse(lsGet(KEY)); } catch (e) {} if (!db) db = seed();
   const save = () => lsSet(KEY, JSON.stringify(db)), copy = x => JSON.parse(JSON.stringify(x));
+  db.menus = db.menus || {}; db.shop = db.shop || {};
   let cb; const user = () => { const r = lsGet('vm-demo-role'); return r ? { uid: 'demo', name: '示範使用者', role: r } : null; };
   return {
     demo: true, init: async f => { cb = f; f(user()); },
     setDemoRole(r) { lsSet('vm-demo-role', r); cb(user()); },
     enterGuest() { this.setDemoRole('guest'); }, logout: async () => { lsSet('vm-demo-role', null); cb(null); },
     getVersion: async () => copy(db.ver), getPack: async k => copy(db.packs[k]), getPrices: async () => copy(db.prices), getDish: async id => copy(db.dishes[id] || null),
-    async saveDish(d, packId, baseR) { const p = await putDish(d, baseR, db.ver, packId, async k => copy(db.packs[k]));
-      db.packs[p.packId] = p.items; db.dishes[d.id] = copy(d); db.ver = bump(db.ver, p.packId); save(); },
-    async deleteDish(id, packId) { delete db.packs[packId][id]; delete db.dishes[id]; db.ver = bump(db.ver, packId); save(); },
+    async saveDish(d, packId, baseR, photo) { const p = await putDish(d, baseR, db.ver, packId, async k => copy(db.packs[k]));
+      db.packs[p.packId] = p.items; db.dishes[d.id] = copy(d); db.ver = bump(db.ver, p.packId); save();
+      if (photo) await cache.set('demo:' + d.id, photo); else if (photo === null) await cache.del('demo:' + d.id); },
+    getPhoto: id => cache.get('demo:' + id),
+    async deleteDish(id, packId) { delete db.packs[packId][id]; delete db.dishes[id]; db.ver = bump(db.ver, packId); save(); await cache.del('demo:' + id); },
     async saveIng(i, del) { if (del) delete db.packs.ing[i.id]; else db.packs.ing[i.id] = copy(i); db.ver = bump(db.ver, 'ing'); save(); },
     async savePrice(id, p) { db.prices[id] = p; db.ver = bump(db.ver, 'cost'); save(); },
-    async importSeed() { db = seed(); db.ver.ing = db.ver.cost = db.ver.d0 = Date.now(); save(); },
+    getMenu: async id => copy(db.menus[id] || null), getShop: async id => copy(db.shop[id] || {}),
+    async saveMenu(m, baseR) { const o = putMenu(m, baseR, copy(db.packs.menus || {})); db.packs.menus = o; db.menus[m.id] = copy(m); db.ver = bump(db.ver, 'menus'); save(); },
+    async deleteMenu(id) { delete db.packs.menus[id]; delete db.menus[id]; delete db.shop[id]; db.ver = bump(db.ver, 'menus'); save(); },
+    async setShop(id, k, ing, v) { const s = db.shop[id] = db.shop[id] || {}; s[k] = { ...s[k], [ing]: v }; save(); },
+    async importSeed() { db = { ...seed(), menus: {}, shop: {} }; db.ver.ing = db.ver.cost = db.ver.d0 = db.ver.menus = Date.now(); db.packs.menus = {}; save(); },
     listUsers: async () => [], setRole: async () => {}
   };
 }
@@ -102,19 +115,32 @@ function fireBackend() {
     getPack: async k => { const d = await read(ref('packs', k)); return d ? JSON.parse(d.json) : {}; },
     getPrices: async () => { const d = await read(ref('private', 'prices'), 2); return d ? JSON.parse(d.json) : {}; },
     getDish: async id => { const d = await read(ref('dishes', id)); return d ? JSON.parse(d.json) : null; },
-    saveDish: (d, packId, baseR) => F.runTransaction(db, async t => {
+    getPhoto: async id => { const d = await read(ref('photos', id)); return d ? d.data : null; },
+    // photo：字串＝換新照片，null＝移除，undefined＝不變
+    saveDish: (d, packId, baseR, photo) => F.runTransaction(db, async t => {
       const v = await version(t), p = await putDish(d, baseR, v, packId, k => packData(t, k));
       t.set(ref('dishes', d.id), { json: JSON.stringify(d) }); t.set(ref('packs', p.packId), packDoc(p.items));
+      if (photo) t.set(ref('photos', d.id), { data: photo }); else if (photo === null) t.delete(ref('photos', d.id));
       t.update(ref('meta', 'version'), { [p.packId]: (v[p.packId] || 0) + 1 }); }),
     deleteDish: (id, packId) => F.runTransaction(db, async t => {
       const v = await version(t), items = await packData(t, packId); delete items[id];
-      t.delete(ref('dishes', id)); t.set(ref('packs', packId), packDoc(items)); t.update(ref('meta', 'version'), { [packId]: v[packId] + 1 }); }),
+      t.delete(ref('dishes', id)); t.delete(ref('photos', id)); t.set(ref('packs', packId), packDoc(items)); t.update(ref('meta', 'version'), { [packId]: v[packId] + 1 }); }),
     saveIng: (i, del) => F.runTransaction(db, async t => {
       const v = await version(t), items = await packData(t, 'ing'); if (del) delete items[i.id]; else items[i.id] = i;
       t.set(ref('packs', 'ing'), packDoc(items)); t.update(ref('meta', 'version'), { ing: v.ing + 1 }); }),
     savePrice: (id, p) => F.runTransaction(db, async t => {
       const v = await version(t); countRead(1); const s = await t.get(ref('private', 'prices')), all = s.exists() ? JSON.parse(s.data().json) : {};
       all[id] = p; t.set(ref('private', 'prices'), packDoc(all)); t.update(ref('meta', 'version'), { cost: v.cost + 1 }); }),
+    getMenu: async id => { const d = await read(ref('menus', id)); return d ? JSON.parse(d.json) : null; },
+    getShop: async id => (await read(ref('shop', id), 2)) || {},
+    saveMenu: (m, baseR) => F.runTransaction(db, async t => {
+      const v = await version(t), items = putMenu(m, baseR, v.menus ? await packData(t, 'menus') : {});
+      t.set(ref('menus', m.id), { json: JSON.stringify(m) }); t.set(ref('packs', 'menus'), packDoc(items)); t.update(ref('meta', 'version'), { menus: (v.menus || 0) + 1 }); }),
+    deleteMenu: id => F.runTransaction(db, async t => {
+      const v = await version(t), items = await packData(t, 'menus'); delete items[id];
+      t.delete(ref('menus', id)); t.delete(ref('shop', id)); t.set(ref('packs', 'menus'), packDoc(items)); t.update(ref('meta', 'version'), { menus: v.menus + 1 }); }),
+    // 只合併有改的欄位，多人同時勾選不會互相覆蓋
+    setShop: (id, k, ing, v) => { countRead(1); return F.setDoc(ref('shop', id), { [k]: { [ing]: v } }, { merge: true }); },
     async importSeed() {
       if (await read(ref('meta', 'version'))) throw fail('資料庫已經有資料，為避免覆蓋，沒有匯入');
       const s = VMSeed.build(), d0 = {}, b = F.writeBatch(db);
@@ -129,7 +155,7 @@ function fireBackend() {
 
 const be = isDemo ? demoBackend() : fireBackend();
 const S = {
-  be, demo: isDemo, user: null, ings: {}, dishes: {}, prices: null, ver: null, stale: false, empty: false, lastCheck: 0, packOf: {},
+  be, demo: isDemo, user: null, ings: {}, dishes: {}, menus: {}, prices: null, ver: null, stale: false, empty: false, lastCheck: 0, packOf: {},
   can: { cook: () => ['admin', 'kitchen'].includes(S.user.role), price: () => ['admin', 'buyer'].includes(S.user.role),
     cost: () => ['admin', 'kitchen', 'buyer'].includes(S.user.role), admin: () => S.user.role === 'admin' },
   reads: () => countRead(0),
@@ -139,7 +165,7 @@ const S = {
     try { ver = await be.getVersion(); S.stale = false; S.empty = !ver; }
     catch (e) { if (!old) throw e; ver = old; S.stale = true; }
     S.lastCheck = Date.now();
-    if (!ver) { S.ings = {}; S.dishes = {}; S.prices = null; S.ver = null; return; }
+    if (!ver) { S.ings = {}; S.dishes = {}; S.menus = {}; S.prices = null; S.ver = null; return; }
     const need = Object.keys(ver).filter(k => k !== 'cost'), packs = {};
     await Promise.all(need.map(async k => {
       const c = await cache.get('p:' + k);
@@ -147,8 +173,8 @@ const S = {
       try { packs[k] = await be.getPack(k); await cache.set('p:' + k, { v: ver[k], data: packs[k] }); }
       catch (e) { if (!c) throw e; packs[k] = c.data; S.stale = true; }
     }));
-    S.ings = packs.ing || {}; S.dishes = {}; S.packOf = {};
-    need.filter(k => k !== 'ing').forEach(k => Object.values(packs[k]).forEach(d => { S.dishes[d.id] = d; S.packOf[d.id] = k; }));
+    S.ings = packs.ing || {}; S.menus = packs.menus || {}; S.dishes = {}; S.packOf = {};
+    need.filter(k => /^d\d+$/.test(k)).forEach(k => Object.values(packs[k]).forEach(d => { S.dishes[d.id] = d; S.packOf[d.id] = k; }));
     if (S.can.cost()) {
       const c = await cache.get('cost');
       if (c && (c.v === ver.cost || S.stale)) S.prices = c.data;
@@ -168,6 +194,18 @@ const S = {
     if (!d) throw fail('找不到這道料理');
     out[id] = d; for (const [s] of d.sub) await S.details(s, out);
     return out;
+  },
+  /* 照片只在點進料理時讀取；同一版本之後都用裝置上的快取 */
+  async photo(id) {
+    const v = S.dishes[id] && S.dishes[id].ph; if (!v) return null;
+    const c = await cache.get('ph:' + id); if (c && c.v === v) return c.data;
+    const data = await be.getPhoto(id); if (data) await cache.set('ph:' + id, { v, data }); return data;
+  },
+  async menu(id) {
+    if (!S.menus[id]) throw fail('找不到這份菜單');
+    const r = S.menus[id].r, c = await cache.get('m:' + id); if (c && c.r === r) return JSON.parse(JSON.stringify(c.data));
+    try { const m = await be.getMenu(id); if (!m) throw fail('找不到這份菜單'); await cache.set('m:' + id, { r, data: m }); return JSON.parse(JSON.stringify(m)); }
+    catch (e) { if (!c) throw e; S.stale = true; return JSON.parse(JSON.stringify(c.data)); }
   },
   clearPrivate: async () => { S.prices = null; await cache.del('cost'); }
 };

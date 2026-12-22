@@ -34,6 +34,21 @@ service cloud.firestore {
     }
     match /packs/{id}     { allow get: if signedIn(); allow create, update: if canCook(); }
     match /dishes/{id}    { allow get: if signedIn(); allow create, update, delete: if canCook(); }
+    // 菜品照片：限制約 300 KB，避免占滿免費空間。
+    match /photos/{id} {
+      allow get: if signedIn();
+      allow create, update: if canCook()
+        && request.resource.data.keys().hasOnly(['data'])
+        && request.resource.data.data is string && request.resource.data.data.size() < 400000;
+      allow delete: if canCook();
+    }
+    match /menus/{id}     { allow get: if signedIn(); allow create, update, delete: if canCook(); }
+    // 採購清單含買價，只有工作人員能看；勾選與填價限採購和管理者。
+    match /shop/{id} {
+      allow get: if isStaff();
+      allow create, update: if canPrice();
+      allow delete: if canCook();
+    }
     // 價格獨立存放，一般使用者無法讀取。
     match /private/prices { allow get: if isStaff();  allow create, update: if canPrice(); }
   }

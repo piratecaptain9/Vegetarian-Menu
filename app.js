@@ -14,7 +14,7 @@ function msg(e) {
   if (e && e.friendly) return e.message;
   const c = (e && e.code || '').replace(/^.*\//, '');
   return ({ 'invalid-credential': 'Email 或密碼不正確', 'invalid-email': 'Email 格式不正確', 'email-already-in-use': '這個 Email 已經申請過，請直接登入',
-    'weak-password': '密碼至少要 6 個字', 'too-many-requests': '嘗試次數太多，請稍後再試', 'permission-denied': '你的帳號沒有這項權限',
+    'weak-password': '密碼至少要 6 個字', 'too-many-requests': '嘗試次數太多，請稍後再試', 'permission-denied': '資料庫拒絕這項操作。請確認你的角色有權限，並請管理者確認 Firestore 已發布最新版規則',
     'resource-exhausted': '今天的免費額度已用完，下午 4 點左右（夏令期間 3 點）會重置', 'network-request-failed': '連不上網路，請檢查連線後再試',
     'operation-not-allowed': '尚未在 Firebase 開啟這種登入方式，請參考安裝說明', 'unauthorized-domain': '這個網址尚未加入 Firebase 的授權網域' })[c] || '操作沒有完成，請檢查網路後再試一次';
 }
@@ -27,8 +27,8 @@ async function busy(btn, fn, errEl) {
 
 const route = () => location.hash.replace(/^#\/?/, '').split('/').map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } });
 function shell(body) {
-  const r = route()[0], tab = r === 'dish' || r === 'edit' ? 'dishes' : r;
-  const nav = [['', '首頁'], ['dishes', '料理'], ['ings', '食材'], ...(S.can.admin() ? [['admin', '管理']] : [])];
+  const r = route()[0], tab = ({ dish: 'dishes', edit: 'dishes', menu: 'menus', medit: 'menus', mcopy: 'menus' })[r] || r;
+  const nav = [['', '首頁'], ['menus', '菜單'], ['dishes', '料理'], ['ings', '食材'], ...(S.can.cost() ? [['shop', '採購']] : []), ...(S.can.admin() ? [['admin', '管理']] : [])];
   $('#app').innerHTML = `<header><div class="in"><a class="brand" href="#/">蔬食菜單系統</a>
     <nav aria-label="主選單">${nav.map(([k, t]) => `<a href="#/${k}" ${k === tab ? 'class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>
     <div class="who"><span>${esc(S.user.name)}・${ROLE[S.user.role]}</span><button data-a="logout">登出</button></div></div></header>
@@ -75,6 +75,7 @@ function viewHome() {
   const m = L.taipeiMonth(), sea = Object.values(S.ings).filter(i => L.seasonal(i, m));
   if (S.empty) return shell(`<div class="card"><h1>還沒有資料</h1><p>${S.can.admin() ? '請先到「管理」匯入首批食材和料理。' : '管理者尚未匯入資料，請稍後再來。'}</p>${S.can.admin() ? '<a href="#/admin">前往管理</a>' : ''}</div>`);
   shell(`<section class="card hero"><label for="hq">今天有什麼食材？</label><input id="hq" type="search" data-i="home" value="${esc(homeQ)}" placeholder="輸入食材，例如：高麗菜" autocomplete="off"><div id="res" aria-live="polite">${homeResult()}</div></section>
+  <section class="card"><div class="head" style="margin-bottom:4px"><h2 style="margin:0">近期菜單</h2><div class="end"><a href="#/menus">查看全部</a>${S.can.cook() ? '<button class="main" data-a="go" data-v="#/medit/new">＋ 新增菜單</button>' : ''}</div></div>${upcoming().length ? `<ul class="list">${upcoming().slice(0, 3).map(x => menuRow(x)).join('')}</ul>` : '<p class="s">目前沒有即將到來的菜單。</p>'}</section>
   <div class="two"><section class="card"><h2>${m} 月當季食材</h2><div class="chips">${sea.map(i => `<button data-a="pick" data-v="${esc(i.n)}">${esc(i.n)}</button>`).join('') || '<span class="s">尚未設定當季食材</span>'}</div></section>
   <section class="card"><h2>料理類別</h2><div class="cats">${VMSeed.cats.map(c => `<a href="#/dishes/${encodeURIComponent(c)}">${c}<br><span class="s">${Object.values(S.dishes).filter(d => d.c === c).length} 道</span></a>`).join('')}</div></section></div>`);
 }
@@ -117,6 +118,7 @@ async function viewDish(id) {
   cur = { d, all };
   shell(`<div class="head"><h1>${esc(d.n)}</h1><span class="t">${esc(d.c)}</span><span class="t ${d.st === 'ok' ? 'g' : ''}">${d.st === 'ok' ? '已試做' : '草稿'}</span>${t.egg ? '<span class="t">含蛋</span>' : ''}${t.milk ? '<span class="t">含奶</span>' : ''}
   <div class="end noprint">${S.can.cook() ? `<button data-a="status">${d.st === 'ok' ? '改回草稿' : '標為已試做'}</button><button data-a="go" data-v="#/edit/${encodeURIComponent(id)}">編輯</button>` : ''}<button data-a="print">列印</button></div></div>
+  ${s.ph ? '<div id="photo" class="photo">照片載入中…</div>' : ''}
   ${d.st === 'draft' ? '<p class="s">草稿的份量尚未經廚房試做，正式辦桌前請先試做確認。</p>' : ''}
   <div class="two"><section class="card"><h2>用料</h2><div class="scale noprint"><label>份量<input type="number" min="1" max="2000" step="1" data-i="scale" value="${scale.n}" inputmode="numeric"></label><label>單位<select data-c="unit">${opts([['table', '桌（10 人）'], ['person', '人']], scale.u)}</select></label></div><div id="use">${useTable()}</div>
   ${chk.length ? `<p class="s"><b>需查成分：</b>${esc(chk.join('、'))}。購買時請確認不含五辛。</p>` : ''}</section>
@@ -124,6 +126,35 @@ async function viewDish(id) {
   ${d.sub.length ? `<p style="margin-top:12px"><b>內含料理：</b>${d.sub.map(([k, f]) => S.dishes[k] ? `<a href="#/dish/${encodeURIComponent(k)}">${esc(S.dishes[k].n)}</a> × ${f}` : '').join('、')}</p>` : ''}
   ${d.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(d.note)}</p>` : ''}<p class="s">適用：${MODE[d.mode]}</p>
   <p class="s noprint">${/^https?:\/\//.test(d.url) ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">參考食譜</a>　` : ''}<a href="https://www.google.com/search?q=${encodeURIComponent('素食 ' + d.n + ' 食譜')}" target="_blank" rel="noopener noreferrer">搜尋其他做法</a></p></section></div>`);
+  if (s.ph) loadPhoto(id, my);
+}
+
+/* ---------- 照片 ---------- */
+const goodPhoto = s => typeof s === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s);
+/* 縮到長邊 1200 像素、約 150 KB。重新繪製也會去掉照片裡的拍攝地點等資訊 */
+async function shrink(file) {
+  const bad = m => Object.assign(new Error(m), { friendly: true });
+  if (file.size > 40e6) throw bad('照片超過 40 MB，請換一張較小的');
+  const url = URL.createObjectURL(file), im = new Image();
+  try {
+    await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(bad('無法讀取這張照片。如果是 iPhone 的 HEIC 格式，請直接用手機上傳，或先轉成 JPG')); im.src = url; });
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d'); let out = '';
+    for (const side of [1200, 1000, 800]) {
+      const k = Math.min(1, side / Math.max(im.naturalWidth, im.naturalHeight)); cv.width = Math.max(1, Math.round(im.naturalWidth * k)); cv.height = Math.max(1, Math.round(im.naturalHeight * k));
+      cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height);
+      for (const q of [.82, .72, .62, .5]) { out = cv.toDataURL('image/jpeg', q); if (out.length < 205000) return out; }
+    }
+    if (out.length >= 400000 || !goodPhoto(out)) throw bad('這張照片無法壓縮到適合的大小，請換一張'); return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+function drawPhoto(src, emptyText) {
+  const box = $('#photo'); if (!box) return; box.textContent = '';
+  if (goodPhoto(src)) { const i = new Image(); i.alt = cur.d.n ? cur.d.n + '的照片' : '料理照片'; i.src = src; box.append(i); } else box.textContent = emptyText || '';
+  const rm = $('[data-a=rmPhoto]'); if (rm) rm.hidden = !goodPhoto(src);
+}
+async function loadPhoto(id, my) {
+  let src = null, t = ''; try { src = await S.photo(id); if (!src) t = '找不到照片'; } catch (e) { t = '照片暫時無法載入'; }
+  if (my === seq && cur.photo === undefined) drawPhoto(src, t);
 }
 
 /* ---------- 料理編輯 ---------- */
@@ -139,6 +170,8 @@ async function viewEdit(id) {
   <label>狀態<select name="st">${opts([['draft', '草稿'], ['ok', '已試做']], d.st)}</select></label></div><div>
   <label>適用模式<select name="mode">${opts(Object.entries(MODE), d.mode)}</select></label><label>1 桌成品重量（克）<input name="w" type="number" min="1" required value="${d.w}"></label>
   <label>參考食譜網址<input name="url" type="url" value="${esc(d.url)}" placeholder="https://"></label></div></div>
+  <h2>照片</h2><p class="s">請用自己拍的照片，橫式較適合。系統會自動壓縮，請另外保留原圖。</p><div id="photo" class="photo edit">${d.ph ? '照片載入中…' : '還沒有照片'}</div>
+  <div class="acts" style="margin-bottom:20px"><label class="btn">選擇照片<input type="file" accept="image/*" data-c="photo"></label><button type="button" data-a="rmPhoto" hidden>移除照片</button></div>
   <h2>用料</h2><p class="s">以 1 桌 10 人份填寫，重量是去皮、去梗後的淨重。最重要的食材放第一列，系統會用它判斷是否當季。</p>
   <div id="ings">${(d.ing.length ? d.ing : [['', '']]).map(([k, w]) => lineIng(S.ings[k] ? S.ings[k].n : k, w)).join('')}</div><button type="button" data-a="addIng">加一種食材</button>
   <h2 style="margin-top:20px">內含料理</h2><p class="s">例如書香麵包含書香湯。倍數 1 代表用掉一整份（10 人份）。</p>
@@ -146,6 +179,7 @@ async function viewEdit(id) {
   <label style="margin-top:20px">做法（一行一個步驟）<textarea name="steps" rows="8">${esc(d.steps.join('\n'))}</textarea></label><label>備註<textarea name="note" rows="2">${esc(d.note)}</textarea></label>
   <p class="err" id="err" role="alert"></p><div class="acts"><button class="main">儲存</button><button type="button" data-a="go" data-v="${cur.isNew ? '#/dishes' : '#/dish/' + encodeURIComponent(id)}">取消</button>${cur.isNew ? '' : '<button type="button" class="bad" data-a="delDish">刪除料理</button>'}</div>
   <datalist id="ingl">${Object.values(S.ings).map(i => `<option value="${esc(i.n)}">`).join('')}</datalist><datalist id="dishl">${Object.values(S.dishes).filter(x => x.id !== id).map(x => `<option value="${esc(x.n)}">`).join('')}</datalist></form>`);
+  if (d.ph) loadPhoto(id, my);
 }
 function readDish(f) {
   const v = Object.fromEntries(new FormData(f)), bad = m => { throw Object.assign(new Error(m), { friendly: true }); };
@@ -166,7 +200,7 @@ function readDish(f) {
   const steps = v.steps.split('\n').map(x => x.trim()).filter(Boolean);
   if (steps.some(x => L.FORBID.test(x))) bad('做法裡提到五辛或洋蔥，請改寫後再儲存');
   if (v.url && !/^https?:\/\//.test(v.url)) bad('網址要以 http 或 https 開頭');
-  return { id, n: name, c: v.c, mode: v.mode, w: Number(v.w), ing, sub, steps, note: v.note.trim(), url: v.url.trim(), st: v.st };
+  return { id, n: name, c: v.c, mode: v.mode, w: Number(v.w), ing, sub, steps, note: v.note.trim(), url: v.url.trim(), st: v.st, ph: cur.photo ? Date.now() : cur.photo === null ? 0 : cur.d.ph || 0 };
 }
 
 /* ---------- 食材 ---------- */
@@ -194,6 +228,100 @@ function ingDialog(id) {
   $('#dlg').showModal();
 }
 
+/* ---------- 菜單 ---------- */
+const UNIT = { T: '桌', B: '人' }, MN = { T: '桌菜', B: '自助式' };
+const dateText = d => { const [y, m, x] = d.split('-').map(Number); return `${y}/${m}/${x}（${'日一二三四五六'[new Date(Date.UTC(y, m - 1, x)).getUTCDay()]}）`; };
+const menuRow = (m, to = 'menu') => `<li><a href="#/${to}/${encodeURIComponent(m.id)}"><b>${esc(m.t)}</b><span class="s">${dateText(m.d)}</span><span class="end"><span class="t g">${MN[m.mode]}</span><span class="s">${m.n} ${UNIT[m.mode]}・${m.k} 道</span></span></a></li>`;
+const upcoming = () => Object.values(S.menus).filter(m => m.d >= today()).sort((a, b) => a.d.localeCompare(b.d));
+const past = () => Object.values(S.menus).filter(m => m.d < today()).sort((a, b) => b.d.localeCompare(a.d));
+let pastN = 20;
+function viewMenus(to = 'menu') {
+  const u = upcoming(), p = past(), shop = to === 'shop';
+  if (shop && !S.can.cost()) return shell('<div class="card"><p>採購清單只提供工作人員使用。</p></div>');
+  shell(`<div class="head"><h1>${shop ? '採購清單' : '菜單管理'}</h1><div class="end">${S.can.cook() && !S.empty && !shop ? '<button class="main" data-a="go" data-v="#/medit/new">＋ 新增菜單</button>' : ''}</div></div>
+  ${shop ? '<p class="s">選擇一份菜單，查看要買的食材。</p>' : ''}
+  <section class="card"><h2>即將到來</h2>${u.length ? `<ul class="list">${u.map(m => menuRow(m, to)).join('')}</ul>` : `<p class="s">目前沒有即將到來的菜單。${S.can.cook() && shop ? '請先到「菜單」建立。' : ''}</p>`}</section>
+  ${p.length ? `<section class="card"><h2>過去的菜單</h2><ul class="list">${p.slice(0, pastN).map(m => menuRow(m, to)).join('')}</ul>${p.length > pastN ? `<button data-a="morePast" data-v="${to}">再顯示 20 份</button>` : ''}</section>` : ''}`);
+}
+async function loadAll(m) { const out = {}; for (const x of m.dishes) await S.details(x.id, out); return out; }
+function costOf(r, details) { return L.plan(L.needs(r.id, r.f, details), S.ings, S.prices).total; }
+function sumHtml(M, P, details) {
+  const c = S.can.cost() && S.prices, total = c ? L.plan(P.need, S.ings, S.prices).total : 0;
+  return `<div class="sum"><div class="s">料理<b>${M.dishes.length} 道</b></div>${P.perPerson ? `<div class="s">每人菜量<b>${Math.round(P.perPerson)} 克</b></div>` : ''}${c ? `<div class="s">預估食材成本<b>${money(total)}</b></div><div class="s">每${UNIT[M.mode]}<b>${money(total / Math.max(1, M.n))}</b></div>` : ''}</div>`;
+}
+const warnHtml = w => w.length ? `<div class="warn">${w.map(x => `<p>${esc(x)}</p>`).join('')}</div>` : '';
+const amount = (r, M) => `${L.kg(r.w)}${L.isBowl(r.d) ? `，約 ${Math.round(r.f * 10)} 碗` : ''}${M.mode === 'T' && !r.lock ? `（每桌 ${L.kg(r.d.w)}）` : ''}`;
+const byCat = rows => [...rows].sort((a, b) => VMSeed.cats.indexOf(a.d ? a.d.c : '') - VMSeed.cats.indexOf(b.d ? b.d.c : ''));
+const errCard = e => shell(`<div class="card"><p>${esc(msg(e))}</p><button data-a="render">再試一次</button></div>`);
+async function viewMenu(id) {
+  const my = ++seq; shell('<p>載入中…</p>'); let M, D;
+  try { M = await S.menu(id); D = await loadAll(M); } catch (e) { if (my === seq) errCard(e); return; }
+  if (my !== seq) return;
+  const P = L.planMenu(M, D), c = S.can.cost() && S.prices; cur = { M };
+  shell(`<div class="head"><h1>${esc(M.title)}</h1><div class="end noprint">${S.can.cost() ? `<button class="main" data-a="go" data-v="#/shop/${encodeURIComponent(id)}">採購清單</button>` : ''}${S.can.cook() ? `<button data-a="go" data-v="#/medit/${encodeURIComponent(id)}">編輯</button><button data-a="go" data-v="#/mcopy/${encodeURIComponent(id)}">複製</button>` : ''}<button data-a="print">列印</button></div></div>
+  <p>${dateText(M.date)}・${MN[M.mode]}・${M.n} ${UNIT[M.mode]}${M.spare ? `，另備 ${M.spare} 桌` : ''}</p>${S.can.cook() ? warnHtml(P.warns) : ''}
+  <section class="card">${sumHtml(M, P, D)}<table><thead><tr><th>料理</th><th>成品量</th>${c ? '<th>預估成本</th>' : ''}</tr></thead><tbody>${byCat(P.rows).map(r => r.d ? `<tr><td><a href="#/dish/${encodeURIComponent(r.id)}">${esc(r.d.n)}</a><br><span class="s">${esc(r.d.c)}</span></td><td>${amount(r, M)}</td>${c ? `<td>${money(costOf(r, D))}</td>` : ''}</tr>` : `<tr><td>已刪除的料理</td><td></td>${c ? '<td></td>' : ''}</tr>`).join('')}</tbody></table>${M.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(M.note)}</p>` : ''}</section>`);
+}
+/* ---------- 菜單編輯 ---------- */
+async function viewMedit(id, copy) {
+  if (!S.can.cook()) return shell('<div class="card"><p>只有廚房和管理者可以建立菜單。</p></div>');
+  if (S.empty) return viewHome();
+  const my = ++seq; shell('<p>載入中…</p>');
+  let M = { id: '', title: '', date: today(), mode: 'T', n: 10, spare: 0, dishes: [], note: '', cfg: {} }, D = {};
+  try { if (id !== 'new') { M = await S.menu(id); D = await loadAll(M); } } catch (e) { if (my === seq) errCard(e); return; }
+  if (my !== seq) return;
+  const isNew = copy || id === 'new'; if (copy) { M.id = ''; M.date = today(); M.title += '（複製）'; }
+  cur = { M, D, isNew, baseR: isNew ? 0 : S.menus[id].r }; const g = { ...L.MENU_CFG, ...M.cfg }, sh = g.shares;
+  shell(`<h1>${isNew ? '新增菜單' : '編輯菜單'}</h1><form data-f="menu"><section class="card"><label>菜單名稱<input name="title" required maxlength="40" value="${esc(M.title)}" placeholder="例如：新春聯誼午餐"></label>
+  <div class="f4"><label>日期<input name="date" type="date" required value="${esc(M.date)}"></label><label>用餐模式<select name="mode" data-c="mmode">${opts([['T', '桌菜'], ['B', '自助式']], M.mode)}</select></label>
+  <label><span id="nl">${M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'}</span><input name="n" type="number" min="1" max="5000" step="1" required value="${M.n}" data-i="mset" inputmode="numeric"></label><label id="spare" ${M.mode === 'B' ? 'hidden' : ''}>備用桌<input name="spare" type="number" min="0" max="100" step="1" value="${M.spare || 0}" data-i="mset" inputmode="numeric"></label></div></section>
+  <section class="card"><div class="head"><h2 style="margin:0">料理</h2><div class="end"><button type="button" class="main" data-a="pickDish">加入料理</button></div></div><div id="mrows"></div></section>
+  <section class="card" id="cfg" ${M.mode === 'T' ? 'hidden' : ''}><details><summary>自助式份量設定</summary><p class="s">菜色越多，每道的建議量會自動減少。這些是起始值，可依實際剩量調整。</p><div class="f4">
+  ${[['base', '每人菜量（克）', 1, 2000], ['step', '超過 8 道，每道加（%）', 0, 20], ['max', '最多加（%）', 0, 100], ['buffer', '備餐餘裕（%）', 0, 100], ['soup', '每人湯量（毫升）', 0, 1000]].map(([k, t, a, b]) => `<label>${t}<input type="number" min="${a}" max="${b}" step="any" name="g_${k}" value="${g[k]}" data-i="mset"></label>`).join('')}
+  ${Object.keys(sh).map((k, i) => `<label>${k}占比（%）<input type="number" min="0" max="100" step="any" name="s_${i}" value="${sh[k]}" data-i="mset"></label>`).join('')}</div></details></section>
+  <section class="card"><label>備註<textarea name="note" rows="2">${esc(M.note)}</textarea></label><p class="err" id="err" role="alert"></p><div class="acts"><button class="main">儲存菜單</button><button type="button" data-a="go" data-v="${isNew ? '#/menus' : '#/menu/' + encodeURIComponent(id)}">取消</button>${isNew ? '' : '<button type="button" class="bad" data-a="delMenu">刪除菜單</button>'}</div></section></form>`);
+  drawRows();
+}
+function drawRows() {
+  const { M, D } = cur; if (!M.dishes.length) { $('#mrows').innerHTML = '<p class="s">還沒有料理，請按「加入料理」。</p>'; return; }
+  const P = L.planMenu(M, D), B = M.mode === 'B';
+  $('#mrows').innerHTML = sumHtml(M, P, D) + warnHtml(P.warns) + byCat(P.rows).map(r => { const n = r.d ? esc(r.d.n) : '已刪除的料理', k = esc(r.id);
+    return `<div class="mrow ${B ? '' : 'tb'}"><div><b>${n}</b> <span class="s">${r.d ? esc(r.d.c) : ''}${r.d && L.isBowl(r.d) ? `・約 ${Math.round(r.f * 10)} 碗` : ''}</span></div>
+    ${B ? (r.kind === 'bowl' ? `<label>幾成的人拿<select data-c="mpct" data-id="${k}">${opts([30, 40, 50, 60, 70, 80, 90, 100].map(x => [x, x / 10 + ' 成']), r.pct || 60)}</select></label>` : `<label>受歡迎程度<select data-c="mpop" data-id="${k}">${opts([[1.3, '熱門'], [1, '一般'], [.7, '冷門']], r.pop || 1)}</select></label>`) : ''}
+    <label>成品公斤${r.lock ? '（已鎖定）' : ''}<input type="number" min="0" step="any" value="${r.d ? +(r.w / 1000).toFixed(1) : ''}" data-c="mlock" data-id="${k}" aria-label="${n}成品公斤"></label><button type="button" data-a="mrm" data-id="${k}" aria-label="移除${n}">✕</button></div>`; }).join('')
+    + '<p class="s" style="margin-top:10px">直接改公斤數會鎖定那道料理，其他料理自動重算；清空就恢復自動計算。</p>';
+}
+function readSet() {
+  const f = $('[data-f=menu]').elements, M = cur.M, num = (k, d) => { const v = Number(f[k].value); return f[k].value !== '' && v >= 0 ? v : d; };
+  M.n = Math.max(1, Math.floor(num('n', M.n))); M.spare = M.mode === 'T' ? Math.floor(num('spare', 0)) : 0;
+  if (M.mode === 'B') { const g = L.MENU_CFG; M.cfg = { shares: Object.fromEntries(Object.keys(g.shares).map((k, i) => [k, num('s_' + i, g.shares[k])])) }; ['base', 'step', 'max', 'buffer', 'soup'].forEach(k => { M.cfg[k] = num('g_' + k, g[k]); }); }
+}
+function pickList() {
+  const q = $('#pq').value.trim(), c = $('#pc').value, m = L.taipeiMonth(), has = new Set(cur.M.dishes.map(x => x.id));
+  let a = (q ? L.search(q, S.ings, S.dishes).dishes : Object.values(S.dishes)).filter(d => d.c !== '高湯醬料' && d.mode.includes(cur.M.mode) && (!c || d.c === c) && !has.has(d.id));
+  a.sort((x, y) => VMSeed.cats.indexOf(x.c) - VMSeed.cats.indexOf(y.c) || L.inSeason(y, S.ings, m) - L.inSeason(x, S.ings, m));
+  $('#plist').innerHTML = a.map(d => `<label><input type="checkbox" data-c="ptick" value="${esc(d.id)}" ${cur.pick.has(d.id) ? 'checked' : ''}><span>${esc(d.n)}</span><span class="end"><span class="s">${esc(d.c)}</span>${L.inSeason(d, S.ings, m) ? '<span class="t o">當季</span>' : ''}</span></label>`).join('') || '<p class="s">沒有符合的料理。</p>';
+  $('#pcount').textContent = `加入 ${cur.pick.size} 道`;
+}
+/* ---------- 採購清單 ---------- */
+async function viewShop(id) {
+  if (!S.can.cost()) return viewMenus('shop');
+  const my = ++seq; shell('<p>載入中…</p>'); let M, D, shop;
+  try { M = await S.menu(id); [D, shop] = await Promise.all([loadAll(M), S.be.getShop(id)]); } catch (e) { if (my === seq) errCard(e); return; }
+  if (my !== seq) return; cur = { M, D, shop: { done: shop.done || {}, price: shop.price || {} }, id }; drawShop();
+}
+function drawShop() {
+  const { M, D, shop, id } = cur, prices = { ...(S.prices || {}) }; Object.entries(shop.price).forEach(([k, p]) => { prices[k] = { p }; });
+  const P = L.plan(L.planMenu(M, D).need, S.ings, prices), can = S.can.price(), left = P.rows.filter(r => !shop.done[r.id]).length, y = window.scrollY;
+  shell(`<div class="head"><h1>採購清單</h1><div class="end noprint"><button data-a="render">更新</button><button data-a="print">列印</button></div></div><p><a href="#/menu/${encodeURIComponent(id)}">${esc(M.title)}</a>・${dateText(M.date)}・${M.n} ${UNIT[M.mode]}</p>
+  <div class="card"><div class="sum" style="margin:0"><div class="s">還沒買<b>${left} 項</b></div><div class="s">預估總額<b>${money(P.total)}</b></div></div>${P.missing.length ? `<p class="s">未填價，沒有計入：${esc(P.missing.join('、'))}</p>` : ''}</div>
+  ${VMSeed.ingCats.map(c => { const a = P.rows.filter(r => (S.ings[r.id] ? S.ings[r.id].c : '調味料') === c); return a.length ? `<section class="card"><h2>${c}</h2>${c === '調味料' ? '<p class="s">請先確認庫存，不一定需要全部購買。</p>' : ''}${a.map(r => { const k = esc(r.id), pr = prices[r.id], done = shop.done[r.id];
+    return `<div class="shop ${done ? 'done' : ''}"><input type="checkbox" id="k_${k}" data-c="sdone" data-id="${k}" ${done ? 'checked' : ''} ${can ? '' : 'disabled'} aria-label="${esc(r.name)}已買"><label for="k_${k}" style="font-weight:400;font-size:16px"><b>${esc(r.name)}</b>${S.ings[r.id] && S.ings[r.id].t.includes('C') ? ' <span class="t">需查成分</span>' : ''}<br>${L.jin(r.buy)}<span class="s">（${L.kg(r.buy)}）${r.cost === null ? '' : '・' + money(r.cost)}</span></label>
+    ${can ? `<label>每台斤買價<input type="number" min="0" step="any" inputmode="decimal" data-c="sprice" data-id="${k}" value="${shop.price[r.id] ? +(shop.price[r.id] * .6).toFixed(1) : ''}" placeholder="${pr && pr.p ? '參考 ' + Math.round(pr.p * .6) : ''}"></label>` : `<span class="s">${pr && pr.p ? money(pr.p * .6) + '／台斤' : ''}</span>`}</div>`; }).join('')}</section>` : ''; }).join('')}
+  ${P.rows.length ? '' : '<div class="card"><p>這份菜單還沒有需要採購的食材。</p></div>'}`);
+  window.scrollTo(0, y);
+}
+
 /* ---------- 管理 ---------- */
 function viewAdmin() {
   if (!S.can.admin()) return shell('<div class="card"><p>只有管理者可以使用這個頁面。</p></div>');
@@ -206,12 +334,13 @@ function viewAdmin() {
 function render() {
   if (!S.user) return viewLogin();
   const [a, b] = route();
-  if (a !== 'dish' && a !== 'edit') seq++;
-  ({ '': viewHome, dishes: () => viewDishes(b), dish: () => viewDish(b), edit: () => viewEdit(b), ings: viewIngs, admin: viewAdmin }[a] || viewHome)();
+  if (!['dish', 'edit', 'menu', 'medit', 'mcopy'].includes(a)) seq++;
+  ({ '': viewHome, dishes: () => viewDishes(b), dish: () => viewDish(b), edit: () => viewEdit(b), ings: viewIngs, admin: viewAdmin, menus: () => viewMenus(), menu: () => viewMenu(b), medit: () => viewMedit(b), mcopy: () => viewMedit(b, true), shop: () => b ? viewShop(b) : viewMenus('shop') }[a] || viewHome)();
 }
 const reload = async () => { await S.sync(); render(); };
 const goto = h => { if (location.hash === h) render(); else location.hash = h; };
 const ACT = {
+  rmPhoto: () => { cur.photo = cur.d.ph ? null : undefined; drawPhoto(null, cur.d.ph ? '儲存後會移除照片' : '還沒有照片'); },
   guest: b => busy(b, () => S.be.enterGuest(), $('#err')), tab: b => { loginTab = b.dataset.v; viewLogin(); },
   reset: b => { const e = $('[name=email]').value.trim(); if (!e) return void ($('#err').textContent = '請先填 Email'); busy(b, async () => { await S.be.resetPw(e); $('#err').textContent = '如果這個 Email 有帳號，重設密碼信會寄到信箱。'; }, $('#err')); },
   logout: b => busy(b, async () => { await S.clearPrivate(); loginTab = 'guest'; homeQ = ''; history.replaceState(null, '', '#/'); await S.be.logout(); }),
@@ -222,6 +351,10 @@ const ACT = {
   addIng: () => $('#ings').insertAdjacentHTML('beforeend', lineIng()), addSub: () => $('#subs').insertAdjacentHTML('beforeend', lineSub()), rm: b => b.closest('.line').remove(),
   delDish: b => { const id = cur.d.id, by = Object.values(S.dishes).filter(d => d.s.includes(id)); if (by.length) return void ($('#err').textContent = `「${by.map(d => d.n).join('、')}」包含這道料理，請先從那裡移除`);
     if (confirm(`確定刪除「${cur.d.n}」？刪除後無法復原。`)) busy(b, async () => { await S.be.deleteDish(id, S.packOf[id]); await S.sync(); goto('#/dishes'); toast('已刪除'); }, $('#err')); },
+  morePast: b => { pastN += 20; viewMenus(b.dataset.v); }, mrm: b => { cur.M.dishes = cur.M.dishes.filter(x => x.id !== b.dataset.id); drawRows(); },
+  pickDish: () => { cur.pick = new Set(); $('#dlg').innerHTML = `<h2>加入料理</h2><div class="f4" style="grid-template-columns:2fr 1fr"><label>食材或料理名稱<input type="search" id="pq" data-i="pick"></label><label>類別<select id="pc" data-c="pick">${opts([['', '全部'], ...VMSeed.cats.filter(c => c !== '高湯醬料').map(c => [c, c])], '')}</select></label></div><div class="pick" id="plist"></div><p class="err" id="derr" role="alert"></p><div class="acts"><button class="main" data-a="addPick" id="pcount"></button><button data-a="close">取消</button></div>`; pickList(); $('#dlg').showModal(); },
+  addPick: b => busy(b, async () => { const c = cur; for (const id of c.pick) await S.details(id, c.D); c.pick.forEach(id => c.M.dishes.push({ id })); $('#dlg').close(); drawRows(); }, $('#derr')),
+  delMenu: b => { if (confirm(`確定刪除「${cur.M.title}」和它的採購紀錄？刪除後無法復原。`)) busy(b, async () => { await S.be.deleteMenu(cur.M.id); await S.sync(); goto('#/menus'); toast('已刪除'); }, $('#err')); },
   ing: b => ingDialog(b.dataset.v), close: () => $('#dlg').close(),
   delIng: b => { if (b.dataset.used) return void ($('#derr').textContent = `有 ${b.dataset.used} 道料理使用這種食材，不能刪除`);
     if (confirm(`確定刪除「${cur.ing.n}」？`)) busy(b, async () => { await S.be.saveIng(cur.ing, true); $('#dlg').close(); await reload(); toast('已刪除'); }, $('#derr')); },
@@ -229,16 +362,29 @@ const ACT = {
   users: b => busy(b, async () => { const u = await S.be.listUsers(), rank = r => ['pending', 'admin', 'kitchen', 'buyer'].indexOf(r); u.sort((x, y) => rank(x.role) - rank(y.role));
     $('#users').innerHTML = `<ul class="list">${u.map(x => `<li><div class="row"><b>${esc(x.name)}</b><span class="s">${esc(x.email)}</span><span class="end">${x.uid === S.user.uid ? '<span class="t g">管理者（你）</span>' : `<select data-c="role" data-u="${esc(x.uid)}" data-old="${esc(x.role)}" aria-label="${esc(x.name)}的角色">${opts(['pending', 'kitchen', 'buyer', 'admin'].map(r => [r, ROLE[r]]), x.role)}</select>`}</span></div></li>`).join('')}</ul>`; })
 };
-const INPUT = { home: e => { homeQ = e.value; $('#res').innerHTML = homeResult(); }, dq: e => { F.q = e.value; $('#res').innerHTML = dishResult(); }, iq: e => { IF.q = e.value; $('#res').innerHTML = ingResult(); },
+const INPUT = { mset: () => { readSet(); drawRows(); }, pick: pickList, home: e => { homeQ = e.value; $('#res').innerHTML = homeResult(); }, dq: e => { F.q = e.value; $('#res').innerHTML = dishResult(); }, iq: e => { IF.q = e.value; $('#res').innerHTML = ingResult(); },
   scale: e => { const n = Math.floor(Number(e.value)); if (n >= 1 && n <= 2000) { scale.n = n; $('#use').innerHTML = useTable(); } } };
-const CHANGE = { dc: e => { F.c = e.value; $('#res').innerHTML = dishResult(); }, dst: e => { F.st = e.value; $('#res').innerHTML = dishResult(); }, dx: e => { F.x = e.value; $('#res').innerHTML = dishResult(); },
+const row = e => cur.M.dishes.find(x => x.id === e.dataset.id);
+const CHANGE = {
+  photo: async e => { const f = e.files[0], c = cur, save = $('form button.main'); if (!f) return; save.disabled = true; $('#photo').textContent = '壓縮中…'; $('#err').textContent = '';
+    try { const s = await shrink(f); if (cur !== c) return; c.photo = s; drawPhoto(s); }
+    catch (x) { if (cur !== c) return; $('#err').textContent = msg(x); if (c.photo || !c.d.ph) drawPhoto(c.photo, '還沒有照片'); else if (c.photo === null) drawPhoto(null, '儲存後會移除照片'); else loadPhoto(c.d.id, seq); }
+    finally { save.disabled = false; e.value = ''; } }, pick: pickList, ptick: e => { e.checked ? cur.pick.add(e.value) : cur.pick.delete(e.value); $('#pcount').textContent = `加入 ${cur.pick.size} 道`; },
+  mmode: e => { const M = cur.M; M.mode = e.value; M.dishes.forEach(x => delete x.lock); const n = $('[name=n]'); n.value = M.mode === 'B' ? M.n * 10 : Math.ceil(M.n / 10); $('#nl').textContent = M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'; $('#spare').hidden = M.mode === 'B'; $('#cfg').hidden = M.mode === 'T'; readSet(); drawRows(); },
+  mpop: e => { row(e).pop = Number(e.value); drawRows(); }, mpct: e => { row(e).pct = Number(e.value); drawRows(); }, mlock: e => { const v = Number(e.value); if (v > 0) row(e).lock = v * 1000; else delete row(e).lock; drawRows(); },
+  sdone: async e => { const c = cur, k = e.dataset.id, v = e.checked; const ok = await busy(e, async () => { await S.be.setShop(c.id, 'done', k, v); return true; }); if (ok) c.shop.done[k] = v; if (cur === c) drawShop(); },
+  sprice: async e => { const c = cur, k = e.dataset.id, p = Number(e.value) / .6; if (!(p > 0)) return; const ok = await busy(e, async () => { await S.be.setShop(c.id, 'price', k, p); c.shop.price[k] = p; await S.be.savePrice(k, { p, src: 'buy', d: today() }); await S.sync(); return true; }); if (ok) toast('買價已儲存'); if (cur === c) drawShop(); },
+  dc: e => { F.c = e.value; $('#res').innerHTML = dishResult(); }, dst: e => { F.st = e.value; $('#res').innerHTML = dishResult(); }, dx: e => { F.x = e.value; $('#res').innerHTML = dishResult(); },
   ic: e => { IF.c = e.value; $('#res').innerHTML = ingResult(); }, unit: e => { scale = { u: e.value, n: e.value === 'person' ? scale.n * 10 : Math.max(1, Math.ceil(scale.n / 10)) }; $('[data-i=scale]').value = scale.n; $('#use').innerHTML = useTable(); },
   demoRole: e => S.be.setDemoRole(e.value),
   role: async e => { const ok = await busy(e, async () => { await S.be.setRole(e.dataset.u, e.value); return true; }); if (ok) { e.dataset.old = e.value; toast('角色已更新，對方重新整理後生效'); } else e.value = e.dataset.old; } };
 const FORM = {
   login: (f, b) => busy(b, () => S.be.login(f.email.value.trim(), f.pw.value), $('#err')),
   reg: (f, b) => busy(b, () => S.be.register(f.elements.name.value.trim(), f.email.value.trim(), f.pw.value), $('#err')),
-  dish: (f, b) => busy(b, async () => { const d = readDish(f); await S.be.saveDish(d, cur.isNew ? null : S.packOf[d.id], cur.baseR); await S.sync(); goto('#/dish/' + encodeURIComponent(d.id)); toast('已儲存'); }, $('#err')),
+  dish: (f, b) => busy(b, async () => { const d = readDish(f); await S.be.saveDish(d, cur.isNew ? null : S.packOf[d.id], cur.baseR, cur.photo); await S.sync(); goto('#/dish/' + encodeURIComponent(d.id)); toast('已儲存'); }, $('#err')),
+  menu: (f, b) => busy(b, async () => { const M = cur.M; readSet(); M.title = f.elements.title.value.trim(); M.date = f.elements.date.value; M.note = f.elements.note.value.trim();
+    if (!M.title || !M.dishes.length) throw Object.assign(new Error(M.title ? '請至少加入一道料理' : '請填菜單名稱'), { friendly: true });
+    if (!M.id) M.id = newId('m'); await S.be.saveMenu(M, cur.baseR); await S.sync(); goto('#/menu/' + encodeURIComponent(M.id)); toast('菜單已儲存'); }, $('#err')),
   ing: (f, b) => busy(b, async () => {
     const fd = new FormData(f), bad = m => { throw Object.assign(new Error(m), { friendly: true }); }, i = { ...cur.ing }, isNew = !i.id;
     if (S.can.cook()) {
@@ -259,7 +405,7 @@ document.addEventListener('change', e => { const h = CHANGE[e.target.dataset.c];
 document.addEventListener('submit', e => { const h = FORM[e.target.dataset.f]; if (h) { e.preventDefault(); h(e.target, e.target.querySelector('button.main')); } });
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 /* 離開超過 10 分鐘再回來才檢查新版本；編輯中不打斷 */
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && Date.now() - S.lastCheck > 6e5 && route()[0] !== 'edit' && !$('#dlg').open) S.sync().then(render).catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && Date.now() - S.lastCheck > 6e5 && !['edit', 'medit', 'mcopy'].includes(route()[0]) && !$('#dlg').open) S.sync().then(render).catch(() => {}); });
 
 S.be.init(async (u, err) => {
   S.user = u;
