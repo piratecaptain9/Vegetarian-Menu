@@ -2,7 +2,6 @@
 (function () {
 const S = VMStore, L = VMLogic, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = n => '$' + Math.round(n).toLocaleString('en-US');
 const ROLE = { guest: '一般使用者', pending: '待核准', kitchen: '廚房', buyer: '採購', admin: '管理者' };
 const MODE = { TB: '桌菜、自助式', T: '桌菜', B: '自助式' };
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
@@ -28,7 +27,7 @@ async function busy(btn, fn, errEl) {
 const route = () => location.hash.replace(/^#\/?/, '').split('/').map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } });
 function shell(body) {
   const r = route()[0], tab = ({ dish: 'dishes', edit: 'dishes', menu: 'menus', medit: 'menus', mcopy: 'menus' })[r] || r;
-  const nav = [['', '首頁'], ['menus', '菜單'], ['dishes', '料理'], ['ings', '食材'], ...(S.can.cost() ? [['shop', '採購']] : []), ...(S.can.admin() ? [['admin', '管理']] : [])];
+  const nav = [['', '首頁'], ['menus', '菜單'], ['dishes', '料理'], ['ings', '食材'], ...(S.can.shop() ? [['shop', '採購']] : []), ...(S.can.admin() ? [['admin', '管理']] : [])];
   $('#app').innerHTML = `<header><div class="in"><a class="brand" href="#/">蔬食菜單系統</a>
     <nav aria-label="主選單">${nav.map(([k, t]) => `<a href="#/${k}" ${k === tab ? 'class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>
     <div class="who"><span>${esc(S.user.name)}・${ROLE[S.user.role]}</span><button data-a="logout">登出</button></div></div></header>
@@ -100,12 +99,11 @@ function viewDishes(cat) {
 
 /* ---------- 料理內容 ---------- */
 function useTable() {
-  const { d, all } = cur, f = scale.u === 'table' ? scale.n : scale.n / 10, p = L.plan(L.needs(d.id, f, all), S.ings, S.prices), c = S.can.cost() && S.prices;
+  const { d, all } = cur, f = scale.u === 'table' ? scale.n : scale.n / 10, p = L.plan(L.needs(d.id, f, all), S.ings);
   if (!p.rows.length) return '<p class="s">這道料理還沒有填用料。</p>';
-  return `<p class="s">以 ${scale.n} ${scale.u === 'table' ? '桌' : '人'}計算</p><table><thead><tr><th>食材</th><th>淨重</th><th>建議採購</th>${c ? '<th>預估</th>' : ''}</tr></thead><tbody>
-  ${p.rows.map(r => `<tr><td>${esc(r.name)}</td><td>${L.kg(r.net)}</td><td>${L.kg(r.buy)}<br><span class="s">${L.jin(r.buy)}</span></td>${c ? `<td>${r.cost === null ? '未填價' : money(r.cost)}</td>` : ''}</tr>`).join('')}</tbody>
-  ${c ? `<tfoot><tr><td colspan="3">預估食材成本</td><td>${money(p.total)}</td></tr></tfoot>` : ''}</table>
-  ${c ? `<p class="s" style="margin-top:8px">成品約 ${L.kg(d.w * f)}。價格為參考值${p.missing.length ? `，未計入：${esc(p.missing.join('、'))}` : ''}。</p>` : `<p class="s" style="margin-top:8px">成品約 ${L.kg(d.w * f)}。</p>`}
+  return `<p class="s">以 ${scale.n} ${scale.u === 'table' ? '桌' : '人'}計算</p><table><thead><tr><th>食材</th><th>淨重</th><th>建議採購</th></tr></thead><tbody>
+  ${p.rows.map(r => `<tr><td>${esc(r.name)}</td><td>${L.kg(r.net)}</td><td>${L.kg(r.buy)}<br><span class="s">${L.jin(r.buy)}</span></td></tr>`).join('')}</tbody></table>
+  <p class="s" style="margin-top:8px">成品約 ${L.kg(d.w * f)}。</p>
   ${f > 3 ? '<p class="s">份量放大時，調味料和油請先放七成，試味後再補；烹調時間也不能等比例增加。</p>' : ''}`;
 }
 async function viewDish(id) {
@@ -207,24 +205,21 @@ function readDish(f) {
 function ingResult() {
   const m = L.taipeiMonth(), q = IF.q.trim(); let a = q ? L.findIngs(q, S.ings) : Object.values(S.ings);
   a = a.filter(i => IF.c === '當季' ? L.seasonal(i, m) : !IF.c || i.c === IF.c).sort((x, y) => VMSeed.ingCats.indexOf(x.c) - VMSeed.ingCats.indexOf(y.c));
-  const edit = S.can.cook() || S.can.price();
-  return `<p class="s">共 ${a.length} 種</p>${a.length ? `<ul class="list">${a.map(i => { const p = S.prices && S.prices[i.id];
-    return `<li><div class="row"><b>${esc(i.n)}</b>${i.a.length ? `<span class="s">${esc(i.a.join('、'))}</span>` : ''}<span class="end"><span class="s">產季 ${L.monthText(i.m)}</span>${L.seasonal(i, m) ? '<span class="t o">當季</span>' : ''}${i.t.includes('C') ? '<span class="t">需查成分</span>' : ''}
-    ${S.can.cost() ? `<span class="t g">${p && p.p ? money(p.p * .6) + '／台斤' + (p.src === 'est' ? '（預估）' : '') : '未填價'}</span>` : ''}
-    <button class="link" data-a="findIng" data-v="${esc(i.n)}">查料理</button>${edit ? `<button class="link" data-a="ing" data-v="${esc(i.id)}">${S.can.cook() ? '編輯' : '改價格'}</button>` : ''}</span></div></li>`; }).join('')}</ul>` : '<p class="s">沒有符合的食材。</p>'}`;
+  return `<p class="s">共 ${a.length} 種</p>${a.length ? `<ul class="list">${a.map(i => `<li><div class="row"><b>${esc(i.n)}</b>${i.a.length ? `<span class="s">${esc(i.a.join('、'))}</span>` : ''}<span class="end"><span class="s">產季 ${L.monthText(i.m)}</span>${L.seasonal(i, m) ? '<span class="t o">當季</span>' : ''}${i.t.includes('C') ? '<span class="t">需查成分</span>' : ''}
+    <button class="link" data-a="findIng" data-v="${esc(i.n)}">查料理</button>${S.can.cook() ? `<button class="link" data-a="ing" data-v="${esc(i.id)}">編輯</button>` : ''}</span></div></li>`).join('')}</ul>` : '<p class="s">沒有符合的食材。</p>'}`;
 }
 function viewIngs() {
   shell(`<div class="head"><h1>食材</h1><div class="end">${S.can.cook() && !S.empty ? '<button class="main" data-a="ing" data-v="">新增食材</button>' : ''}</div></div>
   <div class="card"><div class="filters" style="grid-template-columns:2fr 1fr"><label>名稱或別名<input type="search" data-i="iq" value="${esc(IF.q)}"></label><label>分類<select data-c="ic">${opts([['', '全部'], ['當季', '當季'], ...VMSeed.ingCats.map(c => [c, c])], IF.c)}</select></label></div></div><div class="card" id="res">${ingResult()}</div>`);
 }
 function ingDialog(id) {
-  const i = S.ings[id] || { id: '', n: '', a: [], c: '葉菜', m: [], y: 100, t: '' }, p = S.prices && S.prices[id], cook = S.can.cook();
+  const i = S.ings[id] || { id: '', n: '', a: [], c: '葉菜', m: [], y: 100, t: '' };
+  if (!S.can.cook()) return;
   cur = { ing: i }; const used = id ? Object.values(S.dishes).filter(d => d.i.includes(id)).length : 0;
-  $('#dlg').innerHTML = `<form data-f="ing"><h2>${id ? esc(i.n) : '新增食材'}</h2>${cook ? `<label>名稱<input name="n" required maxlength="20" value="${esc(i.n)}"></label><label>別名（用逗號隔開）<input name="a" value="${esc(i.a.join('，'))}"></label>
+  $('#dlg').innerHTML = `<form data-f="ing"><h2>${id ? esc(i.n) : '新增食材'}</h2><label>名稱<input name="n" required maxlength="20" value="${esc(i.n)}"></label><label>別名（用逗號隔開）<input name="a" value="${esc(i.a.join('，'))}"></label>
   <label>分類<select name="c">${opts(VMSeed.ingCats.map(c => [c, c]), i.c)}</select></label><div class="s" style="font-weight:600">產季月份</div><div>${[...Array(12)].map((_, k) => `<label class="ck"><input type="checkbox" name="m" value="${k + 1}" ${i.m.includes(k + 1) ? 'checked' : ''}>${k + 1}月</label>`).join('')}</div>
-  <label>可食率（去皮去梗後剩下的百分比）<input name="y" type="number" min="1" max="100" required value="${i.y}"></label><div>${[['E', '含蛋'], ['D', '含奶'], ['C', '市售品需查成分']].map(([k, t]) => `<label class="ck"><input type="checkbox" name="t" value="${k}" ${i.t.includes(k) ? 'checked' : ''}>${t}</label>`).join('')}</div>` : ''}
-  ${S.can.price() ? `<label>每台斤價格（元）<input name="p" type="number" min="0" step="any" value="${p && p.p ? +(p.p * .6).toFixed(1) : ''}"></label><p class="s">${p && p.d ? '上次更新 ' + esc(p.d) : '目前是系統預估價，請改成實際買價。'}</p>` : ''}
-  <p class="err" id="derr" role="alert"></p><div class="acts"><button class="main">儲存</button><button type="button" data-a="close">取消</button>${id && cook ? `<button type="button" class="bad" data-a="delIng" ${used ? `data-used="${used}"` : ''}>刪除</button>` : ''}</div></form>`;
+  <label>可食率（去皮去梗後剩下的百分比）<input name="y" type="number" min="1" max="100" required value="${i.y}"></label><div>${[['E', '含蛋'], ['D', '含奶'], ['C', '市售品需查成分']].map(([k, t]) => `<label class="ck"><input type="checkbox" name="t" value="${k}" ${i.t.includes(k) ? 'checked' : ''}>${t}</label>`).join('')}</div>
+  <p class="err" id="derr" role="alert"></p><div class="acts"><button class="main">儲存</button><button type="button" data-a="close">取消</button>${id ? `<button type="button" class="bad" data-a="delIng" ${used ? `data-used="${used}"` : ''}>刪除</button>` : ''}</div></form>`;
   $('#dlg').showModal();
 }
 
@@ -237,17 +232,15 @@ const past = () => Object.values(S.menus).filter(m => m.d < today()).sort((a, b)
 let pastN = 20;
 function viewMenus(to = 'menu') {
   const u = upcoming(), p = past(), shop = to === 'shop';
-  if (shop && !S.can.cost()) return shell('<div class="card"><p>採購清單只提供工作人員使用。</p></div>');
+  if (shop && !S.can.shop()) return shell('<div class="card"><p>採購清單只提供工作人員使用。</p></div>');
   shell(`<div class="head"><h1>${shop ? '採購清單' : '菜單管理'}</h1><div class="end">${S.can.cook() && !S.empty && !shop ? '<button class="main" data-a="go" data-v="#/medit/new">＋ 新增菜單</button>' : ''}</div></div>
   ${shop ? '<p class="s">選擇一份菜單，查看要買的食材。</p>' : ''}
   <section class="card"><h2>即將到來</h2>${u.length ? `<ul class="list">${u.map(m => menuRow(m, to)).join('')}</ul>` : `<p class="s">目前沒有即將到來的菜單。${S.can.cook() && shop ? '請先到「菜單」建立。' : ''}</p>`}</section>
   ${p.length ? `<section class="card"><h2>過去的菜單</h2><ul class="list">${p.slice(0, pastN).map(m => menuRow(m, to)).join('')}</ul>${p.length > pastN ? `<button data-a="morePast" data-v="${to}">再顯示 20 份</button>` : ''}</section>` : ''}`);
 }
 async function loadAll(m) { const out = {}; for (const x of m.dishes) await S.details(x.id, out); return out; }
-function costOf(r, details) { return L.plan(L.needs(r.id, r.f, details), S.ings, S.prices).total; }
-function sumHtml(M, P, details) {
-  const c = S.can.cost() && S.prices, total = c ? L.plan(P.need, S.ings, S.prices).total : 0;
-  return `<div class="sum"><div class="s">料理<b>${M.dishes.length} 道</b></div>${P.perPerson ? `<div class="s">每人菜量<b>${Math.round(P.perPerson)} 克</b></div>` : ''}${c ? `<div class="s">預估食材成本<b>${money(total)}</b></div><div class="s">每${UNIT[M.mode]}<b>${money(total / Math.max(1, M.n))}</b></div>` : ''}</div>`;
+function sumHtml(M, P) {
+  return `<div class="sum"><div class="s">料理<b>${M.dishes.length} 道</b></div>${P.perPerson ? `<div class="s">每人菜量<b>${Math.round(P.perPerson)} 克</b></div>` : ''}</div>`;
 }
 const warnHtml = w => w.length ? `<div class="warn">${w.map(x => `<p>${esc(x)}</p>`).join('')}</div>` : '';
 const amount = (r, M) => `${L.kg(r.w)}${L.isBowl(r.d) ? `，約 ${Math.round(r.f * 10)} 碗` : ''}${M.mode === 'T' && !r.lock ? `（每桌 ${L.kg(r.d.w)}）` : ''}`;
@@ -257,10 +250,10 @@ async function viewMenu(id) {
   const my = ++seq; shell('<p>載入中…</p>'); let M, D;
   try { M = await S.menu(id); D = await loadAll(M); } catch (e) { if (my === seq) errCard(e); return; }
   if (my !== seq) return;
-  const P = L.planMenu(M, D), c = S.can.cost() && S.prices; cur = { M };
-  shell(`<button class="back noprint" data-a="back">← 返回</button><div class="head"><h1>${esc(M.title)}</h1><div class="end noprint">${S.can.cost() ? `<button class="main" data-a="go" data-v="#/shop/${encodeURIComponent(id)}">採購清單</button>` : ''}${S.can.cook() ? `<button data-a="go" data-v="#/medit/${encodeURIComponent(id)}">編輯</button><button data-a="go" data-v="#/mcopy/${encodeURIComponent(id)}">複製</button>` : ''}<button data-a="print">列印</button></div></div>
+  const P = L.planMenu(M, D); cur = { M };
+  shell(`<button class="back noprint" data-a="back">← 返回</button><div class="head"><h1>${esc(M.title)}</h1><div class="end noprint">${S.can.shop() ? `<button class="main" data-a="go" data-v="#/shop/${encodeURIComponent(id)}">採購清單</button>` : ''}${S.can.cook() ? `<button data-a="go" data-v="#/medit/${encodeURIComponent(id)}">編輯</button><button data-a="go" data-v="#/mcopy/${encodeURIComponent(id)}">複製</button>` : ''}<button data-a="print">列印</button></div></div>
   <p>${dateText(M.date)}・${MN[M.mode]}・${M.n} ${UNIT[M.mode]}${M.spare ? `，另備 ${M.spare} 桌` : ''}</p>${S.can.cook() ? warnHtml(P.warns) : ''}
-  <section class="card">${sumHtml(M, P, D)}<table><thead><tr><th>料理</th><th>成品量</th>${c ? '<th>預估成本</th>' : ''}</tr></thead><tbody>${byCat(P.rows).map(r => r.d ? `<tr><td><a href="#/dish/${encodeURIComponent(r.id)}">${esc(r.d.n)}</a><br><span class="s">${esc(r.d.c)}</span></td><td>${amount(r, M)}</td>${c ? `<td>${money(costOf(r, D))}</td>` : ''}</tr>` : `<tr><td>已刪除的料理</td><td></td>${c ? '<td></td>' : ''}</tr>`).join('')}</tbody></table>${M.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(M.note)}</p>` : ''}</section>`);
+  <section class="card">${sumHtml(M, P)}<table><thead><tr><th>料理</th><th>成品量</th></tr></thead><tbody>${byCat(P.rows).map(r => r.d ? `<tr><td><a href="#/dish/${encodeURIComponent(r.id)}">${esc(r.d.n)}</a><br><span class="s">${esc(r.d.c)}</span></td><td>${amount(r, M)}</td></tr>` : `<tr><td>已刪除的料理</td><td></td></tr>`).join('')}</tbody></table>${M.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(M.note)}</p>` : ''}</section>`);
 }
 /* ---------- 菜單編輯 ---------- */
 async function viewMedit(id, copy) {
@@ -285,7 +278,7 @@ async function viewMedit(id, copy) {
 function drawRows() {
   const { M, D } = cur; if (!M.dishes.length) { $('#mrows').innerHTML = '<p class="s">還沒有料理，請按「加入料理」。</p>'; return; }
   const P = L.planMenu(M, D), B = M.mode === 'B';
-  $('#mrows').innerHTML = sumHtml(M, P, D) + warnHtml(P.warns) + byCat(P.rows).map(r => { const n = r.d ? esc(r.d.n) : '已刪除的料理', k = esc(r.id);
+  $('#mrows').innerHTML = sumHtml(M, P) + warnHtml(P.warns) + byCat(P.rows).map(r => { const n = r.d ? esc(r.d.n) : '已刪除的料理', k = esc(r.id);
     return `<div class="mrow ${B ? '' : 'tb'}"><div><b>${n}</b> <span class="s">${r.d ? esc(r.d.c) : ''}${r.d && L.isBowl(r.d) ? `・約 ${Math.round(r.f * 10)} 碗` : ''}</span></div>
     ${B ? (r.kind === 'bowl' ? `<label>幾成的人拿<select data-c="mpct" data-id="${k}">${opts([30, 40, 50, 60, 70, 80, 90, 100].map(x => [x, x / 10 + ' 成']), r.pct || 60)}</select></label>` : `<label>受歡迎程度<select data-c="mpop" data-id="${k}">${opts([[1.3, '熱門'], [1, '一般'], [.7, '冷門']], r.pop || 1)}</select></label>`) : ''}
     <label>成品公斤${r.lock ? '（已鎖定）' : ''}<input type="number" min="0" step="any" value="${r.d ? +(r.w / 1000).toFixed(1) : ''}" data-c="mlock" data-id="${k}" aria-label="${n}成品公斤"></label><button type="button" data-a="mrm" data-id="${k}" aria-label="移除${n}">✕</button></div>`; }).join('')
@@ -305,19 +298,17 @@ function pickList() {
 }
 /* ---------- 採購清單 ---------- */
 async function viewShop(id) {
-  if (!S.can.cost()) return viewMenus('shop');
+  if (!S.can.shop()) return viewMenus('shop');
   const my = ++seq; shell('<p>載入中…</p>'); let M, D, shop;
   try { M = await S.menu(id); [D, shop] = await Promise.all([loadAll(M), S.be.getShop(id)]); } catch (e) { if (my === seq) errCard(e); return; }
-  if (my !== seq) return; cur = { M, D, shop: { done: shop.done || {}, price: shop.price || {} }, id }; drawShop();
+  if (my !== seq) return; cur = { M, D, shop: { done: shop.done || {} }, id }; drawShop();
 }
 function drawShop() {
-  const { M, D, shop, id } = cur, prices = { ...(S.prices || {}) }; Object.entries(shop.price).forEach(([k, p]) => { prices[k] = { p }; });
-  const P = L.plan(L.planMenu(M, D).need, S.ings, prices), can = S.can.price(), left = P.rows.filter(r => !shop.done[r.id]).length, y = window.scrollY;
+  const { M, D, shop, id } = cur, P = L.plan(L.planMenu(M, D).need, S.ings), can = S.can.buy(), left = P.rows.filter(r => !shop.done[r.id]).length, y = window.scrollY;
   shell(`<button class="back noprint" data-a="back">← 返回</button><div class="head"><h1>採購清單</h1><div class="end noprint"><button data-a="render">更新</button><button data-a="print">列印</button></div></div><p><a href="#/menu/${encodeURIComponent(id)}">${esc(M.title)}</a>・${dateText(M.date)}・${M.n} ${UNIT[M.mode]}</p>
-  <div class="card"><div class="sum" style="margin:0"><div class="s">還沒買<b>${left} 項</b></div><div class="s">預估總額<b>${money(P.total)}</b></div></div>${P.missing.length ? `<p class="s">未填價，沒有計入：${esc(P.missing.join('、'))}</p>` : ''}</div>
-  ${VMSeed.ingCats.map(c => { const a = P.rows.filter(r => (S.ings[r.id] ? S.ings[r.id].c : '調味料') === c); return a.length ? `<section class="card"><h2>${c}</h2>${c === '調味料' ? '<p class="s">請先確認庫存，不一定需要全部購買。</p>' : ''}${a.map(r => { const k = esc(r.id), pr = prices[r.id], done = shop.done[r.id];
-    return `<div class="shop ${done ? 'done' : ''}"><input type="checkbox" id="k_${k}" data-c="sdone" data-id="${k}" ${done ? 'checked' : ''} ${can ? '' : 'disabled'} aria-label="${esc(r.name)}已買"><label for="k_${k}" style="font-weight:400;font-size:16px"><b>${esc(r.name)}</b>${S.ings[r.id] && S.ings[r.id].t.includes('C') ? ' <span class="t">需查成分</span>' : ''}<br>${L.jin(r.buy)}<span class="s">（${L.kg(r.buy)}）${r.cost === null ? '' : '・' + money(r.cost)}</span></label>
-    ${can ? `<label>每台斤買價<input type="number" min="0" step="any" inputmode="decimal" data-c="sprice" data-id="${k}" value="${shop.price[r.id] ? +(shop.price[r.id] * .6).toFixed(1) : ''}" placeholder="${pr && pr.p ? '參考 ' + Math.round(pr.p * .6) : ''}"></label>` : `<span class="s">${pr && pr.p ? money(pr.p * .6) + '／台斤' : ''}</span>`}</div>`; }).join('')}</section>` : ''; }).join('')}
+  <div class="card"><div class="sum" style="margin:0"><div class="s">還沒買<b>${left} 項</b></div><div class="s">全部<b>${P.rows.length} 項</b></div></div></div>
+  ${VMSeed.ingCats.map(c => { const a = P.rows.filter(r => (S.ings[r.id] ? S.ings[r.id].c : '調味料') === c); return a.length ? `<section class="card"><h2>${c}</h2>${c === '調味料' ? '<p class="s">請先確認庫存，不一定需要全部購買。</p>' : ''}${a.map(r => { const k = esc(r.id), done = shop.done[r.id];
+    return `<div class="shop ${done ? 'done' : ''}"><input type="checkbox" id="k_${k}" data-c="sdone" data-id="${k}" ${done ? 'checked' : ''} ${can ? '' : 'disabled'} aria-label="${esc(r.name)}已買"><label for="k_${k}" style="font-weight:400;font-size:16px"><b>${esc(r.name)}</b>${S.ings[r.id] && S.ings[r.id].t.includes('C') ? ' <span class="t">需查成分</span>' : ''}<br>${L.jin(r.buy)}<span class="s">（${L.kg(r.buy)}）</span></label></div>`; }).join('')}</section>` : ''; }).join('')}
   ${P.rows.length ? '' : '<div class="card"><p>這份菜單還沒有需要採購的食材。</p></div>'}`);
   window.scrollTo(0, y);
 }
@@ -325,7 +316,7 @@ function drawShop() {
 /* ---------- 管理 ---------- */
 function viewAdmin() {
   if (!S.can.admin()) return shell('<div class="card"><p>只有管理者可以使用這個頁面。</p></div>');
-  shell(`<h1>管理</h1><section class="card"><h2>首批資料</h2>${S.demo ? '<p>將示範資料恢復成原始內容，你在示範模式做的修改會清除。</p><button data-a="seed">恢復原始資料</button>' : S.empty ? '<p>匯入 95 種食材和 65 道料理草稿。價格與產季是預估值，匯入後可以修改。</p><button class="main" data-a="seed">匯入首批資料</button>' : `<p>資料庫已有 ${Object.keys(S.ings).length} 種食材、${Object.keys(S.dishes).length} 道料理。</p>`}</section>
+  shell(`<h1>管理</h1><section class="card"><h2>首批資料</h2>${S.demo ? '<p>將示範資料恢復成原始內容，你在示範模式做的修改會清除。</p><button data-a="seed">恢復原始資料</button>' : S.empty ? '<p>匯入 95 種食材和 65 道料理草稿。產季是參考值，匯入後可以修改。</p><button class="main" data-a="seed">匯入首批資料</button>' : `<p>資料庫已有 ${Object.keys(S.ings).length} 種食材、${Object.keys(S.dishes).length} 道料理。</p>`}</section>
   ${S.empty ? '' : `<section class="card"><h2>批次匯入料理</h2><p>選擇 Excel 檔（.xlsx），系統會先檢查並列出結果，按下「匯入」才會寫入。同名的料理和食材不會被覆蓋。</p>
   <div class="acts"><label class="btn">選擇 Excel 檔<input type="file" accept=".xlsx" data-c="xlsx"></label><a class="btn" href="import-template.xlsx" download="料理匯入範本.xlsx">下載空白範本</a></div><p class="err" id="ierr" role="alert"></p><div id="iprev" aria-live="polite"></div></section>`}
   <section class="card"><h2>工作帳號</h2>${S.demo ? '<p class="s">連接 Firebase 後，可以在這裡核准廚房和採購帳號。</p>' : '<p class="s">帳號名單只在按下按鈕時讀取，最多顯示 100 人。</p><button data-a="users">載入帳號名單</button><div id="users"></div>'}</section>
@@ -357,7 +348,7 @@ const ACT = {
   rmPhoto: () => { cur.photo = cur.d.ph ? null : undefined; drawPhoto(null, cur.d.ph ? '儲存後會移除照片' : '還沒有照片'); },
   guest: b => busy(b, () => S.be.enterGuest(), $('#err')), tab: b => { loginTab = b.dataset.v; viewLogin(); },
   reset: b => { const e = $('[name=email]').value.trim(); if (!e) return void ($('#err').textContent = '請先填 Email'); busy(b, async () => { await S.be.resetPw(e); $('#err').textContent = '如果這個 Email 有帳號，重設密碼信會寄到信箱。'; }, $('#err')); },
-  logout: b => busy(b, async () => { await S.clearPrivate(); loginTab = 'guest'; homeQ = ''; history.replaceState(null, '', '#/'); trail = [{ h: '#/', y: 0 }]; await S.be.logout(); }),
+  logout: b => busy(b, async () => { loginTab = 'guest'; homeQ = ''; history.replaceState(null, '', '#/'); trail = [{ h: '#/', y: 0 }]; await S.be.logout(); }),
   resync: b => busy(b, reload), render, go: b => goto(b.dataset.v), print: () => window.print(),
   pick: b => { homeQ = b.dataset.v; $('#hq').value = homeQ; $('#res').innerHTML = homeResult(); $('#hq').scrollIntoView({ block: 'center' }); },
   findIng: b => { homeQ = b.dataset.v; goto('#/'); },
@@ -394,7 +385,6 @@ const CHANGE = {
   mmode: e => { const M = cur.M; M.mode = e.value; M.dishes.forEach(x => delete x.lock); const n = $('[name=n]'); n.value = M.mode === 'B' ? M.n * 10 : Math.ceil(M.n / 10); $('#nl').textContent = M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'; $('#spare').hidden = M.mode === 'B'; $('#cfg').hidden = M.mode === 'T'; readSet(); drawRows(); },
   mpop: e => { row(e).pop = Number(e.value); drawRows(); }, mpct: e => { row(e).pct = Number(e.value); drawRows(); }, mlock: e => { const v = Number(e.value); if (v > 0) row(e).lock = v * 1000; else delete row(e).lock; drawRows(); },
   sdone: async e => { const c = cur, k = e.dataset.id, v = e.checked; const ok = await busy(e, async () => { await S.be.setShop(c.id, 'done', k, v); return true; }); if (ok) c.shop.done[k] = v; if (cur === c) drawShop(); },
-  sprice: async e => { const c = cur, k = e.dataset.id, p = Number(e.value) / .6; if (!(p > 0)) return; const ok = await busy(e, async () => { await S.be.setShop(c.id, 'price', k, p); c.shop.price[k] = p; await S.be.savePrice(k, { p, src: 'buy', d: today() }); await S.sync(); return true; }); if (ok) toast('買價已儲存'); if (cur === c) drawShop(); },
   dc: e => { F.c = e.value; $('#res').innerHTML = dishResult(); }, dst: e => { F.st = e.value; $('#res').innerHTML = dishResult(); }, dx: e => { F.x = e.value; $('#res').innerHTML = dishResult(); },
   ic: e => { IF.c = e.value; $('#res').innerHTML = ingResult(); }, unit: e => { scale = { u: e.value, n: e.value === 'person' ? scale.n * 10 : Math.max(1, Math.ceil(scale.n / 10)) }; $('[data-i=scale]').value = scale.n; $('#use').innerHTML = useTable(); },
   demoRole: e => S.be.setDemoRole(e.value),
@@ -415,8 +405,6 @@ const FORM = {
       const next = { id: i.id || newId('i'), n, a, c: fd.get('c'), m: fd.getAll('m').map(Number), y: Number(fd.get('y')), t: fd.getAll('t').join('') };
       if (JSON.stringify(next) !== JSON.stringify(cur.ing)) { await S.be.saveIng(next); cur.ing = next; } i.id = next.id;
     }
-    if (S.can.price() && fd.get('p') !== '') { const kg = Number(fd.get('p')) / .6, old = S.prices && S.prices[i.id];
-      if (isNew || !old || Math.abs(old.p - kg) > .1) await S.be.savePrice(i.id, { p: kg, src: 'buy', d: today() }); }
     $('#dlg').close(); await S.sync(); if (route()[0] === 'ings') $('#res').innerHTML = ingResult(); toast('已儲存');
   }, $('#derr'))
 };

@@ -1,4 +1,4 @@
-/* 純計算：搜尋、用量、成本、檢查。不碰畫面也不碰資料庫。 */
+/* 純計算：搜尋、用量、檢查。不碰畫面也不碰資料庫。 */
 (function (g) {
 const FORBID = /蔥|蒜|韭|蕗蕎|蕎頭|薤|興渠|阿魏/;
 const norm = s => String(s || '').trim().toLowerCase().replace(/台/g, '臺').replace(/蕃/g, '番');
@@ -51,15 +51,12 @@ function needs(id, factor, details, out = {}, depth = 0) {
   d.sub.forEach(([k, f]) => needs(k, f * factor, details, out, depth + 1));
   return out;
 }
-function plan(need, ings, prices) {
-  let total = 0; const missing = [];
+function plan(need, ings) {
   const rows = Object.entries(need).map(([id, net]) => {
-    const i = ings[id], buy = net / ((i ? i.y : 100) / 100), pr = prices && prices[id];
-    const cost = pr && pr.p > 0 ? buy / 1000 * pr.p : null;
-    if (cost === null) missing.push(i ? i.n : id); else total += cost;
-    return { id, name: i ? i.n : '（已刪除的食材）', net, buy, cost };
+    const i = ings[id], buy = net / ((i ? i.y : 100) / 100);
+    return { id, name: i ? i.n : '（已刪除的食材）', net, buy };
   }).sort((a, b) => b.buy - a.buy);
-  return { rows, total, missing };
+  return { rows };
 }
 function tags(id, ings, dishes) {
   const t = [...allIngs(id, dishes)].map(i => ings[i] ? ings[i].t : '').join('');
@@ -107,7 +104,7 @@ function planMenu(M, details) {
   live.forEach(r => { r.f = r.w / r.d.w; });
   if (live.some(r => isBowl(r.d)) && live.some(r => r.d.c === '湯品')) warns.push('已經有湯麵或粥，又另外選了湯品，湯類可能偏多。');
   const off = live.filter(r => !r.d.mode.includes(M.mode)); if (off.length) warns.push(`${off.map(r => r.d.n).join('、')}沒有標示適合${M.mode === 'T' ? '桌菜' : '自助式'}。`);
-  const blank = live.filter(r => !Object.keys(needs(r.id, 1, details)).length); if (blank.length) warns.push(`${blank.map(r => r.d.n).join('、')}還沒有用料，採購量和成本不會計入。`);
+  const blank = live.filter(r => !Object.keys(needs(r.id, 1, details)).length); if (blank.length) warns.push(`${blank.map(r => r.d.n).join('、')}還沒有用料，採購量不會計入。`);
   const draft = live.filter(r => r.d.st !== 'ok'); if (draft.length) warns.push(`有 ${draft.length} 道料理還是草稿，正式辦桌前請先試做。`);
   if (rows.length > live.length) warns.push('有料理已被刪除，請編輯菜單後移除。');
   const need = {}; live.forEach(r => needs(r.id, r.f, details, need));
@@ -130,17 +127,17 @@ function checkImport(sheets, ings, dishes, sets, newId) {
   };
   const D = table('料理', ['名稱', '類別', '成品重量（克）'], true), U = table('用料', ['料理名稱', '食材', '淨重（克）'], true), N = table('新食材', ['名稱', '分類'], false), B = table('內含料理', ['料理名稱', '內含料理', '倍數'], false);
   if (D.length > 200) fail('一次最多匯入 200 道，請分成幾個檔案');
-  const num = s => Number(String(s).replace(/,/g, '')), pool = Object.values(ings), newIngs = [], prices = {};
+  const num = s => Number(String(s).replace(/,/g, '')), pool = Object.values(ings), newIngs = [];
   const find = (n, list) => list.find(i => norm(i.n) === norm(n)) || (a => a.length === 1 ? a[0] : null)(list.filter(i => i.a.some(x => norm(x) === norm(n))));
   N.forEach(r => { const n = r['名稱'], a = (r['別名'] || '').split(/[,，、]/).map(x => x.trim()).filter(Boolean), bad = m => errors.push(`新食材「${n || '未填名稱'}」：${m}`);
     if (!n) return bad('沒有名稱'); if (FORBID.test([n, ...a].join())) return bad('屬於五辛或洋蔥，不能加入');
     if (find(n, pool)) return void skipped.push(`食材「${n}」已經有了，沿用現有資料`);
     if (newIngs.some(i => norm(i.n) === norm(n))) return bad('在檔案裡重複出現');
     if (!sets.ingCats.includes(r['分類'])) return bad(`分類「${r['分類']}」不正確`);
-    const m = parseMonths(r['產季']), y = r['可食率（%）'] ? num(r['可食率（%）']) : 100, p = r['每台斤價格'] ? num(r['每台斤價格']) : 0, t = r['標籤'] || '';
-    if (!m) return bad('產季格式不正確，請寫成「11月至4月」或「全年」'); if (!(y >= 1 && y <= 100)) return bad('可食率要在 1 到 100 之間'); if (!(p >= 0)) return bad('價格不是數字');
+    const m = parseMonths(r['產季']), y = r['可食率（%）'] ? num(r['可食率（%）']) : 100, t = r['標籤'] || '';
+    if (!m) return bad('產季格式不正確，請寫成「11月至4月」或「全年」'); if (!(y >= 1 && y <= 100)) return bad('可食率要在 1 到 100 之間');
     const i = { id: newId('i'), n, a, c: r['分類'], m, y, t: (/蛋/.test(t) ? 'E' : '') + (/奶/.test(t) ? 'D' : '') + (/查/.test(t) ? 'C' : '') };
-    newIngs.push(i); if (p) prices[i.id] = { p: p / .6, src: 'est', d: '' }; });
+    newIngs.push(i); });
   const every = [...pool, ...newIngs], seen = new Set(); let good = [];
   const names = new Set(D.map(r => norm(r['名稱'])));
   [['用料', U], ['內含料理', B]].forEach(([s, rows]) => [...new Set(rows.map(r => r['料理名稱']))].forEach(n => { if (!names.has(norm(n))) errors.push(`「${s}」工作表的「${n || '未填料理名稱'}」不在「料理」工作表裡`); }));
@@ -162,7 +159,7 @@ function checkImport(sheets, ings, dishes, sets, newId) {
       if (!t) x.probs.push(`找不到可用的內含料理「${k}」`); else if (!(f > 0)) x.probs.push(`內含料理「${k}」沒有填倍數`); else x.d.sub.push([t.id, f]); }); if (x.probs.length) again = true; });
     if (!again) { const all = { ...dishes }; ok.forEach(x => { all[x.d.id] = summary(x.d, 1); }); ok.forEach(x => { if (makesCycle(x.d.id, x.d.sub.map(s => s[0]), all)) { x.probs.push('內含料理互相包含'); again = true; } }); } }
   good.filter(x => x.probs.length).forEach(x => errors.push(`料理「${x.d.n}」：${x.probs.join('；')}`));
-  return { dishes: good.filter(x => !x.probs.length).map(x => x.d), ings: newIngs, prices, errors, skipped };
+  return { dishes: good.filter(x => !x.probs.length).map(x => x.d), ings: newIngs, errors, skipped };
 }
 g.VMLogic = { parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
 })(typeof window === 'undefined' ? globalThis : window);
