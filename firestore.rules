@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // 每次查角色會多算 1 次讀取，所以公開資料只檢查是否登入。
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin()  { return signedIn() && role() == 'admin'; }
+    function canCook()  { return signedIn() && role() in ['admin', 'kitchen']; }
+    function canPrice() { return signedIn() && role() in ['admin', 'buyer']; }
+    function isStaff()  { return signedIn() && role() in ['admin', 'kitchen', 'buyer']; }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && request.query.limit <= 100;
+      // 自己申請時只能是「待核准」，不能自行指定角色。
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'createdAt'])
+        && request.resource.data.role == 'pending'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() <= 30;
+      // 管理者不能改自己的角色，避免系統沒有管理者。
+      allow update: if isAdmin() && request.auth.uid != uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+        && request.resource.data.role in ['pending', 'admin', 'kitchen', 'buyer'];
+    }
+    match /meta/version {
+      allow get: if signedIn();
+      allow create: if isAdmin();
+      allow update: if canCook()
+        || (canPrice() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cost']));
+    }
+    match /packs/{id}     { allow get: if signedIn(); allow create, update: if canCook(); }
+    match /dishes/{id}    { allow get: if signedIn(); allow create, update, delete: if canCook(); }
+    // 價格獨立存放，一般使用者無法讀取。
+    match /private/prices { allow get: if isStaff();  allow create, update: if canPrice(); }
+  }
+}
