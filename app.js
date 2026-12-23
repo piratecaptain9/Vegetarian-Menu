@@ -30,7 +30,7 @@ const route = () => location.hash.replace(/^#\/?/, '').split('/').map(x => { try
 function shell(body) {
   const r = route()[0], tab = ({ dish: 'dishes', edit: 'dishes', menu: 'menus', medit: 'menus', mcopy: 'menus' })[r] || r;
   const nav = [['', '首頁'], ['menus', '菜單'], ['dishes', '料理'], ['ings', '食材'], ...(S.can.cook() ? [['shop', '採購']] : []), ...(S.can.admin() ? [['admin', '管理']] : [])];
-  $('#app').innerHTML = `<header><div class="in"><a class="brand" href="#/">蔬食菜單系統</a>
+  $('#app').innerHTML = `<header><div class="in"><a class="brand" href="#/">蔬食菜單</a>
     <nav aria-label="主選單">${nav.map(([k, t]) => `<a href="#/${k}" ${k === tab ? 'class="on" aria-current="page"' : ''}>${t}</a>`).join('')}</nav>
     <div class="who"><span>${esc(S.user.name)}・${ROLE[S.user.role]}</span><button data-a="logout">登出</button></div></div></header>
     ${S.demo ? `<div class="bar"><div class="in"><b>示範模式</b><span>資料只存在這台裝置</span><label class="ck" style="margin:0">切換角色 <select data-c="demoRole">${['guest', 'lead', 'admin'].map(k => `<option value="${k}" ${S.user.role === k ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select></label></div></div>` : ''}
@@ -39,10 +39,26 @@ function shell(body) {
     <main>${body}</main>`;
 }
 
+/* ---------- 安裝到手機 ---------- */
+let askInstall = null;
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+/* 記住「不再顯示」(off) 或已在這個瀏覽器安裝 (done) */
+const NOBOX = 'vm-install', boxMark = v => { try { return v === undefined ? localStorage.getItem(NOBOX) : v ? localStorage.setItem(NOBOX, v) : localStorage.removeItem(NOBOX); } catch (e) { return null; } };
+const installBox = () => installed() || boxMark() ? '' : `<section class="card install"><img src="icon-192.png?v=2" alt="" width="56" height="56"><div><b>安裝蔬食菜單 APP</b><br><span class="s">放到手機主畫面，點圖示就能開啟。</span></div><div class="ib"><button data-a="install">安裝</button><button class="link" data-a="noInstall">不再顯示</button></div></section>`;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); askInstall = e; if (boxMark() === 'done') boxMark(''); });
+window.addEventListener('appinstalled', () => { askInstall = null; boxMark('done'); $$('.install').forEach(x => x.remove()); toast('已安裝，請到主畫面開啟'); });
+async function install() {
+  if (askInstall) { const e = askInstall; askInstall = null; e.prompt(); await e.userChoice; return; }
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), inApp = /Line\/|FBAN|FBAV|Instagram/i.test(ua);
+  const steps = inApp ? ['目前是在 LINE 或其他 APP 裡開啟，這裡不能安裝。', `請用選單裡的「用瀏覽器開啟」，改用 ${ios ? 'Safari' : 'Chrome'} 打開後再按一次「安裝」。`]
+    : ios ? ['按 Safari 的「分享」按鈕（方框加向上箭頭）。', '往下找到「加入主畫面」。', '按右上角的「加入」。'] : ['按瀏覽器右上角的選單（⋮）。', '選「安裝應用程式」或「加到主畫面」。', '按「安裝」確認。'];
+  $('#dlg').innerHTML = `<h2>安裝到手機</h2><ol class="steps">${steps.map(x => `<li>${x}</li>`).join('')}</ol><div class="acts" style="margin-top:16px"><button class="main" data-a="close">知道了</button></div>`; $('#dlg').showModal();
+}
+
 /* ---------- 登入 ---------- */
 function viewLogin(err) {
   const T = loginTab;
-  $('#app').innerHTML = `<main class="login"><h1>蔬食菜單系統</h1><div class="card">
+  $('#app').innerHTML = `<main class="login"><h1>蔬食菜單</h1><div class="card">
   ${T === 'guest' ? `<p>查詢料理、食材和菜單，不需要帳號。</p><button class="main" data-a="guest">進入系統</button>
      <p class="s" style="margin-top:18px">烹飪組長和管理者請使用工作帳號。</p>${S.demo ? '<p class="s">目前是示範模式，進入後可以在上方切換角色。</p>' : '<div class="acts"><button data-a="tab" data-v="login">工作帳號登入</button><button data-a="tab" data-v="reg">申請帳號</button></div>'}`
   : `<form data-f="${T}"><h2>${T === 'login' ? '工作帳號登入' : '申請工作帳號'}</h2>
@@ -51,7 +67,7 @@ function viewLogin(err) {
      <label>密碼${T === 'reg' ? '（至少 6 個字）' : ''}<input name="pw" type="password" required minlength="6" autocomplete="${T === 'reg' ? 'new-password' : 'current-password'}"></label>
      <button class="main">${T === 'login' ? '登入' : '送出申請'}</button></form>
      <div style="margin-top:10px">${T === 'login' ? '<button class="link" data-a="reset">忘記密碼</button>' : ''}<button class="link" data-a="tab" data-v="guest">返回</button></div>`}
-  <p class="err" id="err" role="alert">${esc(err || '')}</p></div></main>`;
+  <p class="err" id="err" role="alert">${esc(err || '')}</p></div>${T === 'guest' ? installBox() : ''}</main>`;
 }
 
 /* ---------- 共用片段 ---------- */
@@ -382,6 +398,7 @@ function swap(h) { trail.pop(); if (here() === h) { trail.push({ h, y: 0 }); ren
 const leave = h => trail.length > 1 && trail[trail.length - 2].h === h ? history.back() : swap(h);
 const goto = h => { if (location.hash === h) render(); else location.hash = h; };
 const ACT = {
+  install: b => busy(b, install), noInstall: b => { boxMark('off'); b.closest('.install').remove(); },
   doImport: b => busy(b, async () => { const r = cur.batch; await S.be.importBatch(r); cur.batch = null; await S.sync(); if (route()[0] !== 'admin') return; viewAdmin();
     $('#iprev').innerHTML = `<p><b>匯入完成：</b>${r.dishes.length} 道料理、${r.ings.length} 種食材。<a href="#/dishes">查看料理</a></p>`; }, $('#ierr')),
   back: () => { if (cur && cur.dirty && ['edit', 'medit', 'mcopy'].includes(route()[0]) && !confirm('還沒儲存，確定離開嗎？剛才修改的內容會消失。')) return; trail.length > 1 ? history.back() : swap(parent()); },

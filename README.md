@@ -1,4 +1,4 @@
-# 蔬食菜單系統（多天多餐菜單、用量計算、採購清單）
+# 蔬食菜單（多天多餐菜單、用量計算、採購清單）
 
 ## 先試用
 直接用瀏覽器開啟 `index.html`。`config.js` 還沒填 Firebase 設定時會進入示範模式，上方可以切換角色，資料只存在這台裝置。
@@ -52,4 +52,5 @@
 | `store.js` | 資料讀寫、快取和版本檢查 |
 | `xlsx.js`、`import-template.xlsx` | 讀取 Excel 與批次匯入範本 |
 | `app.js` | 畫面與操作 |
+| `manifest.webmanifest`、`icon-*.png`、`apple-touch-icon.png`、`favicon-48.png` | 安裝到手機的名稱與圖示 |
 | `firestore.rules` | 資料庫安全規則 |
