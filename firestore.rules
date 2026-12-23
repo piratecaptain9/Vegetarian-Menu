@@ -7,9 +7,8 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
     function isAdmin()  { return signedIn() && role() == 'admin'; }
-    function canCook()  { return signedIn() && role() in ['admin', 'kitchen']; }
-    function canPrice() { return signedIn() && role() in ['admin', 'buyer']; }
-    function isStaff()  { return signedIn() && role() in ['admin', 'kitchen', 'buyer']; }
+    // lead＝烹飪組長；kitchen、buyer 是舊版角色，權限相同。
+    function isLead()   { return signedIn() && role() in ['admin', 'lead', 'kitchen', 'buyer']; }
 
     match /users/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
@@ -24,32 +23,34 @@ service cloud.firestore {
       // 管理者不能改自己的角色，避免系統沒有管理者。
       allow update: if isAdmin() && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
-        && request.resource.data.role in ['pending', 'admin', 'kitchen', 'buyer'];
+        && request.resource.data.role in ['pending', 'admin', 'lead'];
     }
     match /meta/version {
       allow get: if signedIn();
       allow create: if isAdmin();
-      allow update: if canCook()
-        || (canPrice() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cost']));
+      allow update: if isLead();
     }
-    match /packs/{id}     { allow get: if signedIn(); allow create, update: if canCook(); }
-    match /dishes/{id}    { allow get: if signedIn(); allow create, update, delete: if canCook(); }
-    // 菜品照片：限制約 300 KB，避免占滿免費空間。
+    match /packs/{id}     { allow get: if signedIn(); allow create, update: if isLead(); }
+    match /dishes/{id}    { allow get: if signedIn(); allow create, update: if isLead(); allow delete: if isAdmin(); }
+    // 菜品照片只有管理者能更動；限制約 300 KB，避免占滿免費空間。
     match /photos/{id} {
       allow get: if signedIn();
-      allow create, update: if canCook()
+      allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(['data'])
         && request.resource.data.data is string && request.resource.data.data.size() < 400000;
-      allow delete: if canCook();
+      allow delete: if isAdmin();
     }
-    match /menus/{id}     { allow get: if signedIn(); allow create, update, delete: if canCook(); }
-    // 採購清單含買價，只有工作人員能看；勾選與填價限採購和管理者。
+    // 烹飪組長只能修改自己建立的菜單；一般刪除只是做記號，永久刪除限管理者。
+    match /menus/{id} {
+      allow get: if signedIn();
+      allow create: if isLead() && request.resource.data.by == request.auth.uid;
+      allow update: if isAdmin()
+        || (isLead() && resource.data.by == request.auth.uid && request.resource.data.by == request.auth.uid);
+      allow delete: if isAdmin();
+    }
     match /shop/{id} {
-      allow get: if isStaff();
-      allow create, update: if canPrice();
-      allow delete: if canCook();
+      allow get, create, update: if isLead();
+      allow delete: if isAdmin();
     }
-    // 價格獨立存放，一般使用者無法讀取。
-    match /private/prices { allow get: if isStaff();  allow create, update: if canPrice(); }
   }
 }

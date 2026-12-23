@@ -46,7 +46,7 @@ async function putDish(d, baseR, ver, packId, fetchPack) {
 /* 菜單摘要；完整內容點開才讀 */
 function putMenu(m, baseR, items) {
   const cur = items[m.id]; if ((cur ? cur.r : 0) !== baseR) throw fail('這份菜單剛被其他人修改過，請重新整理後再編輯');
-  items[m.id] = { id: m.id, t: m.title, d: m.date, mode: m.mode, n: m.n, k: m.dishes.length, r: baseR + 1 }; return items;
+  items[m.id] = { id: m.id, t: m.title, d: m.date, mode: m.mode, n: m.n, k: m.dishes.length, by: m.by || '', bn: m.bn || '', x: m.del || 0, r: baseR + 1 }; return items;
 }
 
 /* 批次匯入：把新料理補進最後一包，滿 100 道就開新的一包。用的是裝置上的資料，寫入前會再確認版本 */
@@ -66,7 +66,7 @@ function demoBackend() {
   try { db = JSON.parse(lsGet(KEY)); } catch (e) {} if (!db) db = seed();
   const save = () => lsSet(KEY, JSON.stringify(db)), copy = x => JSON.parse(JSON.stringify(x));
   db.menus = db.menus || {}; db.shop = db.shop || {};
-  let cb; const user = () => { const r = lsGet('vm-demo-role'); return r ? { uid: 'demo', name: '示範使用者', role: r } : null; };
+  let cb; const user = () => { const r = lsGet('vm-demo-role'); return r ? { uid: 'demo-' + r, name: '示範' + ({ admin: '管理者', lead: '組長' }[r] || '使用者'), role: r } : null; };
   return {
     demo: true, init: async f => { cb = f; f(user()); },
     setDemoRole(r) { lsSet('vm-demo-role', r); cb(user()); },
@@ -140,7 +140,7 @@ function fireBackend() {
     getShop: async id => (await read(ref('shop', id), 2)) || {},
     saveMenu: (m, baseR) => F.runTransaction(db, async t => {
       const v = await version(t), items = putMenu(m, baseR, v.menus ? await packData(t, 'menus') : {});
-      t.set(ref('menus', m.id), { json: JSON.stringify(m) }); t.set(ref('packs', 'menus'), packDoc(items)); t.update(ref('meta', 'version'), { menus: (v.menus || 0) + 1 }); }),
+      t.set(ref('menus', m.id), { json: JSON.stringify(m), by: m.by || '' }); t.set(ref('packs', 'menus'), packDoc(items)); t.update(ref('meta', 'version'), { menus: (v.menus || 0) + 1 }); }),
     deleteMenu: id => F.runTransaction(db, async t => {
       const v = await version(t), items = await packData(t, 'menus'); delete items[id];
       t.delete(ref('menus', id)); t.delete(ref('shop', id)); t.set(ref('packs', 'menus'), packDoc(items)); t.update(ref('meta', 'version'), { menus: v.menus + 1 }); }),
@@ -168,8 +168,7 @@ function fireBackend() {
 const be = isDemo ? demoBackend() : fireBackend();
 const S = {
   be, demo: isDemo, user: null, ings: {}, dishes: {}, menus: {}, ver: null, stale: false, empty: false, lastCheck: 0, packOf: {},
-  can: { cook: () => ['admin', 'kitchen'].includes(S.user.role), buy: () => ['admin', 'buyer'].includes(S.user.role),
-    shop: () => ['admin', 'kitchen', 'buyer'].includes(S.user.role), admin: () => S.user.role === 'admin' },
+  can: { cook: () => ['admin', 'lead'].includes(S.user.role), own: m => S.user.role === 'admin' || (S.can.cook() && !!m.by && m.by === S.user.uid), admin: () => S.user.role === 'admin' },
   reads: () => countRead(0),
   /* 檢查版本，只下載有變動的資料包 */
   async sync() {
