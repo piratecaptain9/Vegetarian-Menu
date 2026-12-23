@@ -250,7 +250,7 @@ const warnHtml = w => w.length ? `<div class="warn">${w.map(x => `<p>${esc(x)}</
 const amount = (r, M) => `${L.kg(r.w)}${L.isBowl(r.d) ? `，約 ${Math.round(r.f * 10)} 碗` : ''}${M.mode === 'T' && !r.lock ? `（每桌 ${L.kg(r.d.w)}）` : ''}`;
 const byCat = rows => [...rows].sort((a, b) => VMSeed.cats.indexOf(a.d ? a.d.c : '') - VMSeed.cats.indexOf(b.d ? b.d.c : ''));
 const errCard = e => shell(`<div class="card"><p>${esc(msg(e))}</p><button data-a="render">再試一次</button></div>`);
-const sizeText = m => `${MN[m.mode]}・${m.n} ${UNIT[m.mode]}${m.spare ? `，另備 ${m.spare} 桌` : ''}`;
+const sizeText = m => `${MN[m.mode]}・${m.n} ${UNIT[m.mode]}`;
 const datesOf = menu => [...new Set(menu.meals.map(m => m.date))].sort();
 async function liveMenu(id) { const m = await S.menu(id); if (m.del) throw Object.assign(new Error('這份菜單已刪除'), { friendly: true }); return m; }
 async function viewMenu(id) {
@@ -268,7 +268,7 @@ async function viewMedit(id, copy) {
   if (!S.can.cook()) return shell('<div class="card"><p>只有烹飪組長和管理者可以建立菜單。</p></div>');
   if (S.empty) return viewHome();
   const my = ++seq; shell('<p>載入中…</p>');
-  let menu = { id: '', title: '', note: '', meals: [{ date: today(), meal: 'lu', mode: 'T', n: 10, spare: 0, dishes: [], cfg: {} }] }, D = {};
+  let menu = { id: '', title: '', note: '', meals: [{ date: today(), meal: 'lu', mode: 'T', n: 10, dishes: [], cfg: {} }] }, D = {};
   try { if (id !== 'new') { menu = await liveMenu(id); D = await loadAll(menu); } } catch (e) { if (my === seq) errCard(e); return; }
   if (my !== seq) return;
   const isNew = copy || id === 'new';
@@ -292,7 +292,7 @@ function drawMeal() {
   const M = cur.M, g = L.mealCfg(M), sh = g.shares;
   $('#meal').innerHTML = `<section class="card"><div class="head"><h2 style="margin:0" id="mt"></h2><div class="end">${cur.menu.meals.length > 1 ? '<button type="button" class="bad" data-a="rmMeal">刪除這一餐</button>' : ''}</div></div>
   <div class="f4"><label>日期<input name="date" type="date" required value="${esc(M.date)}" data-i="mset"></label><label>餐別<select name="meal" data-c="mmeal">${opts([...(MEAL[M.meal] ? [] : [['', '請選擇']]), ...Object.entries(MEAL)], M.meal)}</select></label><label>用餐模式<select name="mode" data-c="mmode">${opts([['T', '桌菜'], ['B', '自助式']], M.mode)}</select></label>
-  <label><span id="nl">${M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'}</span><input name="n" type="number" min="1" max="5000" step="1" required value="${M.n}" data-i="mset" inputmode="numeric"></label><label id="spare" ${M.mode === 'B' ? 'hidden' : ''}>備用桌<input name="spare" type="number" min="0" max="100" step="1" value="${M.spare || 0}" data-i="mset" inputmode="numeric"></label></div></section>
+  <label><span id="nl">${M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'}</span><input name="n" type="number" min="1" max="5000" step="1" required value="${M.n}" data-i="mset" inputmode="numeric"></label></div></section>
   <section class="card"><div class="head"><h2 style="margin:0">料理</h2><div class="end"><button type="button" class="main" data-a="pickDish">加入料理</button></div></div><div id="mrows"></div></section>
   <section class="card" id="cfg" ${M.mode === 'T' ? 'hidden' : ''}><details><summary>自助式份量設定（這一餐）</summary><p class="s">菜色越多，每道的建議量會自動減少。這些是起始值，可依實際剩量調整。</p><div class="f4">
   ${[['base', '每人菜量（克）', 1, 2000], ['step', '超過 8 道，每道加（%）', 0, 20], ['max', '最多加（%）', 0, 100], ['buffer', '備餐餘裕（%）', 0, 100], ['soup', '每人湯量（毫升）', 0, 1000]].map(([k, t, a, b]) => `<label>${t}<input type="number" min="${a}" max="${b}" step="any" name="g_${k}" value="${g[k]}" data-i="mset"></label>`).join('')}
@@ -312,7 +312,7 @@ function drawRows() {
 function readSet() {
   const f = $('[data-f=menu]').elements, M = cur.M, num = (k, d) => { const v = Number(f[k].value); return f[k].value !== '' && v >= 0 ? v : d; };
   if (f.date.value) M.date = f.date.value;
-  M.n = Math.max(1, Math.floor(num('n', M.n))); M.spare = M.mode === 'T' ? Math.floor(num('spare', 0)) : 0;
+  M.n = Math.max(1, Math.floor(num('n', M.n)));
   if (M.mode === 'B') { const g = L.mealCfg(M); M.cfg = { shares: Object.fromEntries(Object.keys(g.shares).map((k, i) => [k, num('s_' + i, g.shares[k])])) }; ['base', 'step', 'max', 'buffer', 'soup'].forEach(k => { M.cfg[k] = num('g_' + k, g[k]); }); }
 }
 /* 新的一餐或複製出來的餐次 */
@@ -431,7 +431,7 @@ const CHANGE = {
     catch (x) { if (cur !== c) return; $('#err').textContent = msg(x); if (c.photo || !c.d.ph) drawPhoto(c.photo, '還沒有照片'); else if (c.photo === null) drawPhoto(null, '儲存後會移除照片'); else loadPhoto(c.d.id, seq); }
     finally { save.disabled = false; e.value = ''; } }, pick: pickList, ptick: e => { e.checked ? cur.pick.add(e.value) : cur.pick.delete(e.value); $('#pcount').textContent = `加入 ${cur.pick.size} 道`; },
   mmeal: e => { const M = cur.M; readSet(); const auto = M.cfg && M.cfg.base === L.baseOf(M.meal); M.meal = e.value; if (auto) delete M.cfg.base; drawMeal(); },
-  mmode: e => { const M = cur.M; M.mode = e.value; M.dishes.forEach(x => delete x.lock); const n = $('[name=n]'); n.value = M.mode === 'B' ? M.n * 10 : Math.ceil(M.n / 10); $('#nl').textContent = M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'; $('#spare').hidden = M.mode === 'B'; $('#cfg').hidden = M.mode === 'T'; readSet(); drawRows(); },
+  mmode: e => { const M = cur.M; M.mode = e.value; M.dishes.forEach(x => delete x.lock); const n = $('[name=n]'); n.value = M.mode === 'B' ? M.n * 10 : Math.ceil(M.n / 10); $('#nl').textContent = M.mode === 'T' ? '桌數（每桌 10 人）' : '人數'; $('#cfg').hidden = M.mode === 'T'; readSet(); drawRows(); },
   mpop: e => { row(e).pop = Number(e.value); drawRows(); }, mpct: e => { row(e).pct = Number(e.value); drawRows(); }, mlock: e => { const v = Number(e.value); if (v > 0) row(e).lock = v * 1000; else delete row(e).lock; drawRows(); },
   sdone: async e => { const c = cur, k = e.dataset.id, v = e.checked; const days = Object.fromEntries(inScope(k).map(d => [d, { [k]: v }])); const ok = await busy(e, async () => { await S.be.setShop(c.id, days); return true; }); if (ok) { c.shop.days = c.shop.days || {}; Object.entries(days).forEach(([d, x]) => { c.shop.days[d] = { ...c.shop.days[d], ...x }; }); } if (cur === c) drawShop(); },
   dc: e => { F.c = e.value; $('#res').innerHTML = dishResult(); }, dst: e => { F.st = e.value; $('#res').innerHTML = dishResult(); }, dx: e => { F.x = e.value; $('#res').innerHTML = dishResult(); },

@@ -84,12 +84,13 @@ const mealNo = m => ['bf', '', 'lu', 'di'].indexOf(m.meal || '');
 const sortMeals = menu => { menu.meals.sort((a, b) => a.date.localeCompare(b.date) || mealNo(a) - mealNo(b)); return menu; };
 /* 舊菜單只有一餐，讀取時轉成新的格式 */
 function normMenu(m) {
-  if (!m.meals) { m.meals = [{ date: m.date, meal: '', mode: m.mode, n: m.n, spare: m.spare || 0, dishes: m.dishes || [], cfg: m.cfg || {} }]; ['date', 'mode', 'n', 'spare', 'dishes', 'cfg'].forEach(k => delete m[k]); }
+  if (!m.meals) { m.meals = [{ date: m.date, meal: '', mode: m.mode, n: m.n, dishes: m.dishes || [], cfg: m.cfg || {} }]; ['date', 'mode', 'n', 'spare', 'dishes', 'cfg'].forEach(k => delete m[k]); }
+  m.meals.forEach(x => delete x.spare); // 備用桌已取消
   return sortMeals(m);
 }
 function nextMeal(menu) {
   const last = menu.meals[menu.meals.length - 1], to = { bf: ['lu', 0], '': ['di', 0], lu: ['di', 0], di: ['bf', 1] }[last.meal || ''];
-  const m = { date: addDays(last.date, to[1]), meal: to[0], mode: last.mode, n: last.n, spare: last.spare || 0, dishes: [], cfg: { ...last.cfg } }; delete m.cfg.base; return m;
+  const m = { date: addDays(last.date, to[1]), meal: to[0], mode: last.mode, n: last.n, dishes: [], cfg: { ...last.cfg } }; delete m.cfg.base; return m;
 }
 function repeats(menu, dishes) {
   const at = {}; menu.meals.forEach(m => m.dishes.forEach(x => { (at[x.id] = at[x.id] || []).push(`${m.date.split('-').slice(1).map(Number).join('/')} ${MEAL[m.meal] || ''}`.trim()); }));
@@ -106,7 +107,7 @@ const monthOf = date => Number(String(date || '').split('-')[1]) || taipeiMonth(
 function planMenu(M, details, ings) {
   const cfg = mealCfg(M), n = Math.max(1, M.n || 1), warns = [], rows = M.dishes.map(x => ({ ...x, d: details[x.id] }));
   const live = rows.filter(r => r.d), buf = 1 + cfg.buffer / 100; let perPerson = 0;
-  if (M.mode === 'T') live.forEach(r => { r.w = r.lock || r.d.w * (n + (M.spare || 0)); });
+  if (M.mode === 'T') live.forEach(r => { r.w = r.lock || r.d.w * n; });
   else {
     const kind = r => r.d.c === '湯品' ? 'soup' : r.d.c === '甜品' ? 'sweet' : isBowl(r.d) ? 'bowl' : 'main';
     live.forEach(r => { r.kind = kind(r); });
