@@ -22,7 +22,7 @@ main{position:relative;max-width:1040px;margin:auto;padding:24px 16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
 .hero label{font-size:22px;font-weight:700;margin:0}.hero input{font-size:19px;min-height:56px;margin-top:8px;border:2px solid var(--green)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.two>.card{margin:0}
-.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{min-height:40px;padding:6px 14px;background:var(--pale);border-color:transparent}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{min-height:40px;padding:6px 14px;background:var(--pale);border-color:transparent}.chips button.on{background:var(--green);color:#fff}
 .cats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.cats a{display:block;padding:10px;border:1px solid var(--line);border-radius:var(--r);text-decoration:none;color:inherit;text-align:center}.cats a:hover{border-color:var(--green)}
 .s{color:var(--soft);font-size:14px}
 .list{list-style:none;margin:0;padding:0}.list li{border-top:1px solid var(--line)}.list li:first-child{border-top:0}

@@ -46,7 +46,8 @@ async function putDish(d, baseR, ver, packId, fetchPack) {
 /* 菜單摘要；完整內容點開才讀 */
 function putMenu(m, baseR, items) {
   const cur = items[m.id]; if ((cur ? cur.r : 0) !== baseR) throw fail('這份菜單剛被其他人修改過，請重新整理後再編輯');
-  items[m.id] = { id: m.id, t: m.title, d: m.date, mode: m.mode, n: m.n, k: m.dishes.length, by: m.by || '', bn: m.bn || '', x: m.del || 0, r: baseR + 1 }; return items;
+  L.sortMeals(m); const f = m.meals[0], days = [...new Set(m.meals.map(x => x.date))];
+  items[m.id] = { id: m.id, t: m.title, d: f.date, e: days[days.length - 1], y: days.length, m: m.meals.length, ml: f.meal || '', mode: f.mode, n: f.n, k: m.meals.reduce((a, x) => a + x.dishes.length, 0), by: m.by || '', bn: m.bn || '', x: m.del || 0, r: baseR + 1 }; return items;
 }
 
 /* 批次匯入：把新料理補進最後一包，滿 100 道就開新的一包。用的是裝置上的資料，寫入前會再確認版本 */
@@ -81,7 +82,7 @@ function demoBackend() {
     getMenu: async id => copy(db.menus[id] || null), getShop: async id => copy(db.shop[id] || {}),
     async saveMenu(m, baseR) { const o = putMenu(m, baseR, copy(db.packs.menus || {})); db.packs.menus = o; db.menus[m.id] = copy(m); db.ver = bump(db.ver, 'menus'); save(); },
     async deleteMenu(id) { delete db.packs.menus[id]; delete db.menus[id]; delete db.shop[id]; db.ver = bump(db.ver, 'menus'); save(); },
-    async setShop(id, k, ing, v) { const s = db.shop[id] = db.shop[id] || {}; s[k] = { ...s[k], [ing]: v }; save(); },
+    async setShop(id, days) { const s = db.shop[id] = db.shop[id] || {}; s.days = s.days || {}; Object.entries(days).forEach(([d, x]) => { s.days[d] = { ...s.days[d], ...x }; }); save(); },
     async importSeed() { db = { ...seed(), menus: {}, shop: {} }; db.ver.ing = db.ver.d0 = db.ver.menus = Date.now(); db.packs.menus = {}; save(); },
     async importBatch(b) { const o = batchPacks(b); Object.assign(db.packs, copy(o.packs)); b.dishes.forEach(d => { db.dishes[d.id] = copy(d); }); o.keys.forEach(k => { db.ver = bump(db.ver, k); }); save(); },
     listUsers: async () => [], setRole: async () => {}
@@ -145,7 +146,7 @@ function fireBackend() {
       const v = await version(t), items = await packData(t, 'menus'); delete items[id];
       t.delete(ref('menus', id)); t.delete(ref('shop', id)); t.set(ref('packs', 'menus'), packDoc(items)); t.update(ref('meta', 'version'), { menus: v.menus + 1 }); }),
     // 只合併有改的欄位，多人同時勾選不會互相覆蓋
-    setShop: (id, k, ing, v) => { countRead(1); return F.setDoc(ref('shop', id), { [k]: { [ing]: v } }, { merge: true }); },
+    setShop: (id, days) => { countRead(1); return F.setDoc(ref('shop', id), { days }, { merge: true }); },
     async importSeed() {
       if (await read(ref('meta', 'version'))) throw fail('資料庫已經有資料，為避免覆蓋，沒有匯入');
       const s = VMSeed.build(), d0 = {}, b = F.writeBatch(db);
@@ -207,7 +208,8 @@ const S = {
     const c = await cache.get('ph:' + id); if (c && c.v === v) return c.data;
     const data = await be.getPhoto(id); if (data) await cache.set('ph:' + id, { v, data }); return data;
   },
-  async menu(id) {
+  menu: async id => L.normMenu(await S.rawMenu(id)),
+  async rawMenu(id) {
     if (!S.menus[id]) throw fail('找不到這份菜單');
     const r = S.menus[id].r, c = await cache.get('m:' + id); if (c && c.r === r) return JSON.parse(JSON.stringify(c.data));
     try { const m = await be.getMenu(id); if (!m) throw fail('找不到這份菜單'); await cache.set('m:' + id, { r, data: m }); return JSON.parse(JSON.stringify(m)); }

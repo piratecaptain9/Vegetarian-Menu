@@ -5,7 +5,7 @@ const norm = s => String(s || '').trim().toLowerCase().replace(/台/g, '臺').re
 const taipeiMonth = () => Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Taipei', month: 'numeric' }).format(new Date()));
 
 /* 料理摘要：列表與搜尋只需要這些，完整做法點開才讀 */
-const summary = (d, r) => ({ id: d.id, n: d.n, c: d.c, mode: d.mode, st: d.st, i: d.ing.map(x => x[0]), s: d.sub.map(x => x[0]), ph: d.ph || 0, r });
+const summary = (d, r) => ({ id: d.id, n: d.n, c: d.c, mode: d.mode, st: d.st, i: d.ing.map(x => x[0]), s: d.sub.map(x => x[0]), ph: d.ph || 0, me: d.me || '', r });
 
 function allIngs(id, dishes, seen = new Set()) {
   if (seen.has(id) || !dishes[id]) return new Set();
@@ -73,13 +73,38 @@ function monthText(ms) {
 }
 const kg = x => x >= 1000 ? (x / 1000).toFixed(2).replace(/\.?0+$/, '') + ' 公斤' : (x < 10 ? Number(x.toFixed(1)) : Math.round(x)) + ' 克';
 const jin = x => x < 60 ? (x / 37.5).toFixed(1).replace(/\.0$/, '') + ' 兩' : (x / 600).toFixed(1).replace(/\.0$/, '') + ' 台斤';
+/* ---------- 餐別與多天多餐 ---------- */
+const MEAL = { bf: '早餐', lu: '午餐', di: '晚餐' }, MEAL_TAG = { m: '午晚餐', b: '早餐', bm: '早餐、午晚餐' };
+/* 還沒標餐別的舊資料：這幾道兩種都適合，其餘視為午晚餐 */
+const BOTH = ['main-congee', 'cold-radish', 'cold-cucumber', 'cold-woodear'];
+const mealTag = d => d.me || (BOTH.includes(d.id) ? 'bm' : 'm');
+const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const dayGap = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+const mealNo = m => ['bf', '', 'lu', 'di'].indexOf(m.meal || '');
+const sortMeals = menu => { menu.meals.sort((a, b) => a.date.localeCompare(b.date) || mealNo(a) - mealNo(b)); return menu; };
+/* 舊菜單只有一餐，讀取時轉成新的格式 */
+function normMenu(m) {
+  if (!m.meals) { m.meals = [{ date: m.date, meal: '', mode: m.mode, n: m.n, spare: m.spare || 0, dishes: m.dishes || [], cfg: m.cfg || {} }]; ['date', 'mode', 'n', 'spare', 'dishes', 'cfg'].forEach(k => delete m[k]); }
+  return sortMeals(m);
+}
+function nextMeal(menu) {
+  const last = menu.meals[menu.meals.length - 1], to = { bf: ['lu', 0], '': ['di', 0], lu: ['di', 0], di: ['bf', 1] }[last.meal || ''];
+  const m = { date: addDays(last.date, to[1]), meal: to[0], mode: last.mode, n: last.n, spare: last.spare || 0, dishes: [], cfg: { ...last.cfg } }; delete m.cfg.base; return m;
+}
+function repeats(menu, dishes) {
+  const at = {}; menu.meals.forEach(m => m.dishes.forEach(x => { (at[x.id] = at[x.id] || []).push(`${m.date.split('-').slice(1).map(Number).join('/')} ${MEAL[m.meal] || ''}`.trim()); }));
+  const a = Object.entries(at).filter(([k, v]) => v.length > 1 && dishes[k]).map(([k, v]) => `${dishes[k].n}（${v.join('、')}）`);
+  return a.length ? [`重複出現的料理：${a.join('；')}。`] : [];
+}
 /* ---------- 菜單用量 ---------- */
 const MENU_CFG = { base: 500, step: 2, max: 20, buffer: 10, soup: 250, shares: { 時蔬: 30, 手路菜: 25, 主食: 25, 炸物: 10, 涼菜: 10 } };
 /* 一份 3 公斤以上的主食視為湯麵或粥，以碗計算（一份 = 10 碗） */
 const isBowl = d => d.c === '主食' && d.w >= 3000;
+const baseOf = meal => meal === 'bf' ? 350 : MENU_CFG.base;
+const mealCfg = M => ({ ...MENU_CFG, base: baseOf(M.meal), ...(M.cfg || {}) });
 const monthOf = date => Number(String(date || '').split('-')[1]) || taipeiMonth();
 function planMenu(M, details, ings) {
-  const cfg = { ...MENU_CFG, ...(M.cfg || {}) }, n = Math.max(1, M.n || 1), warns = [], rows = M.dishes.map(x => ({ ...x, d: details[x.id] }));
+  const cfg = mealCfg(M), n = Math.max(1, M.n || 1), warns = [], rows = M.dishes.map(x => ({ ...x, d: details[x.id] }));
   const live = rows.filter(r => r.d), buf = 1 + cfg.buffer / 100; let perPerson = 0;
   if (M.mode === 'T') live.forEach(r => { r.w = r.lock || r.d.w * (n + (M.spare || 0)); });
   else {
@@ -103,7 +128,7 @@ function planMenu(M, details, ings) {
     const low = live.filter(r => r.low); if (low.length) warns.push(`${low.map(r => r.d.n).join('、')}的分配量偏少，已提高到每道最低量。菜色可能太多，可以考慮減少道數。`);
   }
   live.forEach(r => { r.f = r.w / r.d.w; });
-  if (live.some(r => isBowl(r.d)) && live.some(r => r.d.c === '湯品')) warns.push('已經有湯麵或粥，又另外選了湯品，湯類可能偏多。');
+  if (M.meal !== 'bf' && live.some(r => isBowl(r.d)) && live.some(r => r.d.c === '湯品')) warns.push('已經有湯麵或粥，又另外選了湯品，湯類可能偏多。');
   const off = live.filter(r => !r.d.mode.includes(M.mode)); if (off.length) warns.push(`${off.map(r => r.d.n).join('、')}沒有標示適合${M.mode === 'T' ? '桌菜' : '自助式'}。`);
   const blank = live.filter(r => !Object.keys(needs(r.id, 1, details)).length); if (blank.length) warns.push(`${blank.map(r => r.d.n).join('、')}還沒有用料，採購量不會計入。`);
   if (ings) { const m = monthOf(M.date), late = live.map(r => [r, r.d.ing[0] && ings[r.d.ing[0][0]]]).filter(([, i]) => i && i.m.length && !i.m.includes(m));
@@ -144,19 +169,19 @@ function checkImport(sheets, ings, dishes, sets, newId) {
   const every = [...pool, ...newIngs], seen = new Set(); let good = [];
   const names = new Set(D.map(r => norm(r['名稱'])));
   [['用料', U], ['內含料理', B]].forEach(([s, rows]) => [...new Set(rows.map(r => r['料理名稱']))].forEach(n => { if (!names.has(norm(n))) errors.push(`「${s}」工作表的「${n || '未填料理名稱'}」不在「料理」工作表裡`); }));
-  D.forEach(r => { const n = r['名稱'], probs = [], id = newId('x'), mode = { '': 'TB', 兩者: 'TB', 桌菜: 'T', 自助式: 'B', '桌菜、自助式': 'TB' }[r['模式'] || ''], w = num(r['成品重量（克）']);
+  D.forEach(r => { const n = r['名稱'], probs = [], id = newId('x'), mode = { '': 'TB', 兩者: 'TB', 桌菜: 'T', 自助式: 'B', '桌菜、自助式': 'TB' }[r['模式'] || ''], me = { '': 'm', 午晚餐: 'm', 早餐: 'b', '早餐、午晚餐': 'bm', 都可以: 'bm' }[r['餐別'] || ''], w = num(r['成品重量（克）']);
     if (!n) return void errors.push('「料理」工作表有一列沒有名稱');
     if (Object.values(dishes).some(d => norm(d.n) === norm(n))) return void skipped.push(`料理「${n}」已經有了，不會覆蓋`);
     if (seen.has(norm(n))) return void errors.push(`料理「${n}」在檔案裡重複出現`); seen.add(norm(n));
     const steps = (r['做法'] || '').split('\n').map(x => x.trim().replace(/^\d+\s*[.、．)）]\s*/, '')).filter(Boolean), url = r['參考連結'] || '';
-    if (n.length > 40) probs.push('名稱太長'); if (FORBID.test(n + steps.join())) probs.push('名稱或做法提到五辛或洋蔥'); if (!sets.cats.includes(r['類別'])) probs.push(`類別「${r['類別']}」不正確`); if (!mode) probs.push(`模式「${r['模式']}」不正確`);
+    if (n.length > 40) probs.push('名稱太長'); if (FORBID.test(n + steps.join())) probs.push('名稱或做法提到五辛或洋蔥'); if (!sets.cats.includes(r['類別'])) probs.push(`類別「${r['類別']}」不正確`); if (!mode) probs.push(`模式「${r['模式']}」不正確`); if (!me) probs.push(`餐別「${r['餐別']}」不正確`);
     if (!(w > 0)) probs.push('成品重量沒有填或不是數字'); if (url && !/^https?:\/\//.test(url)) probs.push('參考連結要以 http 或 https 開頭');
     const ing = []; U.filter(u => norm(u['料理名稱']) === norm(n)).forEach(u => { const k = u['食材'], g = num(u['淨重（克）']);
       if (FORBID.test(k)) return probs.push(`用料「${k}」屬於五辛或洋蔥`); const i = find(k, every); if (!i) return probs.push(`食材庫沒有「${k || '未填'}」`);
       if (!(g > 0)) return probs.push(`「${k}」沒有填重量`); if (ing.some(x => x[0] === i.id)) return probs.push(`「${k}」重複了`); ing.push([i.id, g]); });
     const subs = B.filter(b => norm(b['料理名稱']) === norm(n)).map(b => [b['內含料理'], num(b['倍數'])]);
     if (!ing.length && !subs.length) probs.push('沒有用料');
-    good.push({ d: { id, n, c: r['類別'], mode, w, ing, sub: [], steps, note: r['備註'] || '', url, st: r['狀態'] === '已試做' ? 'ok' : 'draft', ph: 0 }, subs, probs }); });
+    good.push({ d: { id, n, c: r['類別'], mode, me, w, ing, sub: [], steps, note: r['備註'] || '', url, st: r['狀態'] === '已試做' ? 'ok' : 'draft', ph: 0 }, subs, probs }); });
   for (let again = true; again;) { again = false; const ok = good.filter(x => !x.probs.length);
     ok.forEach(x => { x.d.sub = []; x.subs.forEach(([k, f]) => { const t = Object.values(dishes).find(d => norm(d.n) === norm(k)) || (ok.find(o => norm(o.d.n) === norm(k) && !o.probs.length) || {}).d;
       if (!t) x.probs.push(`找不到可用的內含料理「${k}」`); else if (!(f > 0)) x.probs.push(`內含料理「${k}」沒有填倍數`); else x.d.sub.push([t.id, f]); }); if (x.probs.length) again = true; });
@@ -164,5 +189,5 @@ function checkImport(sheets, ings, dishes, sets, newId) {
   good.filter(x => x.probs.length).forEach(x => errors.push(`料理「${x.d.n}」：${x.probs.join('；')}`));
   return { dishes: good.filter(x => !x.probs.length).map(x => x.d), ings: newIngs, errors, skipped };
 }
-g.VMLogic = { monthOf, parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
+g.VMLogic = { MEAL, MEAL_TAG, mealTag, addDays, dayGap, sortMeals, normMenu, nextMeal, repeats, baseOf, mealCfg, monthOf, parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
 })(typeof window === 'undefined' ? globalThis : window);
