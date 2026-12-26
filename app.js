@@ -5,7 +5,6 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const ROLE = { guest: '一般使用者', pending: '待核准', lead: '烹飪組長', admin: '管理者' };
 /* 舊版的廚房、採購帳號一律視為烹飪組長 */
 const roleOf = r => ['kitchen', 'buyer'].includes(r) ? 'lead' : r;
-const MODE = { TB: '桌菜、自助式', T: '桌菜', B: '自助式' };
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
 const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 let homeQ = '', F = { q: '', c: '', st: '', x: '' }, IF = { q: '', c: '' }, loginTab = 'guest', scale = { n: 1, u: 'table' }, cur = null, seq = 0;
@@ -101,7 +100,7 @@ function viewHome() {
 function dishResult() {
   const m = L.taipeiMonth(); let a = F.q.trim() ? L.search(F.q, S.ings, S.dishes).dishes : Object.values(S.dishes).sort((x, y) => VMSeed.cats.indexOf(x.c) - VMSeed.cats.indexOf(y.c));
   a = a.filter(d => (!F.c || d.c === F.c) && (!F.st || d.st === F.st) && (F.x !== 'season' || L.inSeason(d, S.ings, m)) &&
-    (F.x !== 'vegan' || (t => !t.egg && !t.milk)(L.tags(d.id, S.ings, S.dishes))) && (F.x !== 'T' && F.x !== 'B' || d.mode.includes(F.x)) && (F.x !== 'b' && F.x !== 'm' || L.mealTag(d).includes(F.x)));
+    (F.x !== 'vegan' || (t => !t.egg && !t.milk)(L.tags(d.id, S.ings, S.dishes))) && (F.x !== 'b' && F.x !== 'm' || L.mealTag(d).includes(F.x)));
   return `<p class="s">共 ${a.length} 道</p>${listOf(a, '沒有符合條件的料理，請放寬篩選條件。')}`;
 }
 const opts = (list, v) => list.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(t)}</option>`).join('');
@@ -111,7 +110,7 @@ function viewDishes(cat) {
   <div class="card"><div class="filters"><label>食材或料理名稱<input type="search" data-i="dq" value="${esc(F.q)}"></label>
   <label>類別<select data-c="dc">${opts([['', '全部'], ...VMSeed.cats.map(c => [c, c])], F.c)}</select></label>
   <label>狀態<select data-c="dst">${opts([['', '全部'], ['ok', '已試做'], ['draft', '草稿']], F.st)}</select></label>
-  <label>條件<select data-c="dx">${opts([['', '不限'], ['season', '當季'], ['b', '早餐'], ['m', '午晚餐'], ['vegan', '不含蛋奶'], ['T', '適合桌菜'], ['B', '適合自助式']], F.x)}</select></label></div></div>
+  <label>條件<select data-c="dx">${opts([['', '不限'], ['season', '當季'], ['b', '早餐'], ['m', '午晚餐'], ['vegan', '不含蛋奶']], F.x)}</select></label></div></div>
   <div class="card" id="res">${dishResult()}</div>`);
 }
 
@@ -140,8 +139,8 @@ async function viewDish(id) {
   ${chk.length ? `<p class="s"><b>需查成分：</b>${esc(chk.join('、'))}。購買時請確認不含五辛。</p>` : ''}</section>
   <section class="card"><h2>做法</h2>${d.steps.length ? `<ol class="steps">${d.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '<p class="s">尚未填寫做法。</p>'}
   ${d.sub.length ? `<p style="margin-top:12px"><b>內含料理：</b>${d.sub.map(([k, f]) => S.dishes[k] ? `<a href="#/dish/${encodeURIComponent(k)}">${esc(S.dishes[k].n)}</a> × ${f}` : '').join('、')}</p>` : ''}
-  ${d.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(d.note)}</p>` : ''}<p class="s">適用：${L.MEAL_TAG[L.mealTag(d)]}・${MODE[d.mode]}</p>
-  <p class="s noprint">${/^https?:\/\//.test(d.url) ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">參考食譜</a>　` : ''}<a href="https://www.google.com/search?q=${encodeURIComponent('素食 ' + d.n + ' 食譜')}" target="_blank" rel="noopener noreferrer">搜尋其他做法</a></p></section></div>`);
+  ${d.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(d.note)}</p>` : ''}<p class="s">適用：${L.MEAL_TAG[L.mealTag(d)]}</p>
+  ${/^https?:\/\//.test(d.url) ? `<p class="s noprint"><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">參考食譜</a></p>` : ''}</section></div>`);
   if (s.ph) loadPhoto(id, my);
 }
 
@@ -184,7 +183,7 @@ async function viewEdit(id) {
   shell(`<button class="back noprint" data-a="back">← 返回</button><h1>${cur.isNew ? '新增料理' : '編輯' + esc(d.n)}</h1><form class="card" data-f="dish"><div class="two"><div>
   <label>料理名稱<input name="n" required maxlength="40" value="${esc(d.n)}"></label><label>類別<select name="c">${opts(VMSeed.cats.map(c => [c, c]), d.c)}</select></label>
   <label>狀態<select name="st">${opts([['draft', '草稿'], ['ok', '已試做']], d.st)}</select></label></div><div>
-  <label>適合餐別<select name="me">${opts(Object.entries(L.MEAL_TAG), L.mealTag(d))}</select></label><label>適用模式<select name="mode">${opts(Object.entries(MODE), d.mode)}</select></label><label>1 桌成品重量（克）<input name="w" type="number" min="1" required value="${d.w}"></label>
+  <label>適合餐別<select name="me">${opts(Object.entries(L.MEAL_TAG), L.mealTag(d))}</select></label><label>1 桌成品重量（克）<input name="w" type="number" min="1" required value="${d.w}"></label>
   <label>參考食譜網址<input name="url" type="url" value="${esc(d.url)}" placeholder="https://"></label></div></div>
   ${S.can.admin() ? `<h2>照片</h2><p class="s">請用自己拍的照片，橫式較適合。系統會自動壓縮，請另外保留原圖。</p><div id="photo" class="photo edit">${d.ph ? '照片載入中…' : '還沒有照片'}</div>
   <div class="acts" style="margin-bottom:20px"><label class="btn">選擇照片<input type="file" accept="image/*" data-c="photo"></label><button type="button" data-a="rmPhoto" hidden>移除照片</button></div>` : ''}
@@ -216,7 +215,7 @@ function readDish(f) {
   const steps = v.steps.split('\n').map(x => x.trim()).filter(Boolean);
   if (steps.some(x => L.FORBID.test(x))) bad('做法裡提到五辛或洋蔥，請改寫後再儲存');
   if (v.url && !/^https?:\/\//.test(v.url)) bad('網址要以 http 或 https 開頭');
-  return { id, n: name, c: v.c, mode: v.mode, me: v.me, w: Number(v.w), ing, sub, steps, note: v.note.trim(), url: v.url.trim(), st: v.st, ph: cur.photo ? Date.now() : cur.photo === null ? 0 : cur.d.ph || 0 };
+  return { id, n: name, c: v.c, mode: cur.d.mode || 'TB', me: v.me, w: Number(v.w), ing, sub, steps, note: v.note.trim(), url: v.url.trim(), st: v.st, ph: cur.photo ? Date.now() : cur.photo === null ? 0 : cur.d.ph || 0 };
 }
 
 /* ---------- 食材 ---------- */
@@ -338,7 +337,7 @@ function putMeals(list) {
 }
 function pickList() {
   const q = $('#pq').value.trim(), c = $('#pc').value, me = $('#pm').value, m = L.monthOf(cur.M.date), has = new Set(cur.M.dishes.map(x => x.id));
-  let a = (q ? L.search(q, S.ings, S.dishes).dishes : Object.values(S.dishes)).filter(d => d.c !== '高湯醬料' && d.mode.includes(cur.M.mode) && (!c || d.c === c) && (!me || L.mealTag(d).includes(me)) && !has.has(d.id));
+  let a = (q ? L.search(q, S.ings, S.dishes).dishes : Object.values(S.dishes)).filter(d => d.c !== '高湯醬料' && (!c || d.c === c) && (!me || L.mealTag(d).includes(me)) && !has.has(d.id));
   a.sort((x, y) => VMSeed.cats.indexOf(x.c) - VMSeed.cats.indexOf(y.c) || L.inSeason(y, S.ings, m) - L.inSeason(x, S.ings, m));
   $('#plist').innerHTML = a.map(d => `<label><input type="checkbox" data-c="ptick" value="${esc(d.id)}" ${cur.pick.has(d.id) ? 'checked' : ''}><span>${esc(d.n)}</span><span class="end"><span class="s">${esc(d.c)}</span>${L.inSeason(d, S.ings, m) ? '<span class="t o">當季</span>' : ''}</span></label>`).join('') || '<p class="s">沒有符合的料理，可以把餐別改成「全部」再找。</p>';
   $('#pcount').textContent = `加入 ${cur.pick.size} 道`;

@@ -130,7 +130,6 @@ function planMenu(M, details, ings) {
   }
   live.forEach(r => { r.f = r.w / r.d.w; });
   if (M.meal !== 'bf' && live.some(r => isBowl(r.d)) && live.some(r => r.d.c === '湯品')) warns.push('已經有湯麵或粥，又另外選了湯品，湯類可能偏多。');
-  const off = live.filter(r => !r.d.mode.includes(M.mode)); if (off.length) warns.push(`${off.map(r => r.d.n).join('、')}沒有標示適合${M.mode === 'T' ? '桌菜' : '自助式'}。`);
   const blank = live.filter(r => !Object.keys(needs(r.id, 1, details)).length); if (blank.length) warns.push(`${blank.map(r => r.d.n).join('、')}還沒有用料，採購量不會計入。`);
   if (ings) { const m = monthOf(M.date), late = live.map(r => [r, r.d.ing[0] && ings[r.d.ing[0][0]]]).filter(([, i]) => i && i.m.length && !i.m.includes(m));
     if (late.length) warns.push(`${m} 月不是這些主要食材的產季：${late.map(([r, i]) => `${i.n}（${r.d.n}，產季 ${monthText(i.m)}）`).join('、')}。可能較貴或買不到。`); }
