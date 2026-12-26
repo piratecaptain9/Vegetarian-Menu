@@ -146,7 +146,7 @@ function parseMonths(s) {
     let a = +m[1]; const b = m[2] ? +m[2] : a; if (a < 1 || a > 12 || b < 1 || b > 12) return null; for (;;) { out.add(a); if (a === b) break; a = a % 12 + 1; } }
   return [...out].sort((x, y) => x - y);
 }
-function checkImport(sheets, ings, dishes, sets, newId) {
+function checkImport(sheets, ings, dishes, sets, newId, merge) {
   const errors = [], skipped = [], fail = m => { throw Object.assign(new Error(m), { friendly: true }); };
   const table = (name, need, must) => {
     const rows = sheets[name]; if (!rows) { if (must) fail(`找不到「${name}」工作表，請使用範本的格式`); return []; }
@@ -169,9 +169,9 @@ function checkImport(sheets, ings, dishes, sets, newId) {
   const every = [...pool, ...newIngs], seen = new Set(); let good = [];
   const names = new Set(D.map(r => norm(r['名稱'])));
   [['用料', U], ['內含料理', B]].forEach(([s, rows]) => [...new Set(rows.map(r => r['料理名稱']))].forEach(n => { if (!names.has(norm(n))) errors.push(`「${s}」工作表的「${n || '未填料理名稱'}」不在「料理」工作表裡`); }));
-  D.forEach(r => { const n = r['名稱'], probs = [], id = newId('x'), mode = { '': 'TB', 兩者: 'TB', 桌菜: 'T', 自助式: 'B', '桌菜、自助式': 'TB' }[r['模式'] || ''], me = { '': 'm', 午晚餐: 'm', 早餐: 'b', '早餐、午晚餐': 'bm', 都可以: 'bm' }[r['餐別'] || ''], w = num(r['成品重量（克）']);
+  D.forEach(r => { const n = r['名稱'], probs = [], old = Object.values(dishes).find(d => norm(d.n) === norm(n)), id = merge && old ? old.id : newId('x'), mode = { '': 'TB', 兩者: 'TB', 桌菜: 'T', 自助式: 'B', '桌菜、自助式': 'TB' }[r['模式'] || ''], me = { '': 'm', 午晚餐: 'm', 早餐: 'b', '早餐、午晚餐': 'bm', 都可以: 'bm' }[r['餐別'] || ''], w = num(r['成品重量（克）']);
     if (!n) return void errors.push('「料理」工作表有一列沒有名稱');
-    if (Object.values(dishes).some(d => norm(d.n) === norm(n))) return void skipped.push(`料理「${n}」已經有了，不會覆蓋`);
+    if (old && !merge) return void skipped.push(`料理「${n}」已經有了，不會覆蓋`);
     if (seen.has(norm(n))) return void errors.push(`料理「${n}」在檔案裡重複出現`); seen.add(norm(n));
     const steps = (r['做法'] || '').split('\n').map(x => x.trim().replace(/^\d+\s*[.、．)）]\s*/, '')).filter(Boolean), url = r['參考連結'] || '';
     if (n.length > 40) probs.push('名稱太長'); if (FORBID.test(n + steps.join())) probs.push('名稱或做法提到五辛或洋蔥'); if (!sets.cats.includes(r['類別'])) probs.push(`類別「${r['類別']}」不正確`); if (!mode) probs.push(`模式「${r['模式']}」不正確`); if (!me) probs.push(`餐別「${r['餐別']}」不正確`);
@@ -181,13 +181,46 @@ function checkImport(sheets, ings, dishes, sets, newId) {
       if (!(g > 0)) return probs.push(`「${k}」沒有填重量`); if (ing.some(x => x[0] === i.id)) return probs.push(`「${k}」重複了`); ing.push([i.id, g]); });
     const subs = B.filter(b => norm(b['料理名稱']) === norm(n)).map(b => [b['內含料理'], num(b['倍數'])]);
     if (!ing.length && !subs.length) probs.push('沒有用料');
-    good.push({ d: { id, n, c: r['類別'], mode, me, w, ing, sub: [], steps, note: r['備註'] || '', url, st: r['狀態'] === '已試做' ? 'ok' : 'draft', ph: 0 }, subs, probs }); });
+    good.push({ keepMeal: !r['餐別'], d: { id, n, c: r['類別'], mode, me, w, ing, sub: [], steps, note: r['備註'] || '', url, st: r['狀態'] === '已試做' ? 'ok' : 'draft', ph: 0 }, subs, probs }); });
   for (let again = true; again;) { again = false; const ok = good.filter(x => !x.probs.length);
     ok.forEach(x => { x.d.sub = []; x.subs.forEach(([k, f]) => { const t = Object.values(dishes).find(d => norm(d.n) === norm(k)) || (ok.find(o => norm(o.d.n) === norm(k) && !o.probs.length) || {}).d;
       if (!t) x.probs.push(`找不到可用的內含料理「${k}」`); else if (!(f > 0)) x.probs.push(`內含料理「${k}」沒有填倍數`); else x.d.sub.push([t.id, f]); }); if (x.probs.length) again = true; });
     if (!again) { const all = { ...dishes }; ok.forEach(x => { all[x.d.id] = summary(x.d, 1); }); ok.forEach(x => { if (makesCycle(x.d.id, x.d.sub.map(s => s[0]), all)) { x.probs.push('內含料理互相包含'); again = true; } }); } }
   good.filter(x => x.probs.length).forEach(x => errors.push(`料理「${x.d.n}」：${x.probs.join('；')}`));
-  return { dishes: good.filter(x => !x.probs.length).map(x => x.d), ings: newIngs, errors, skipped };
+  return { dishes: good.filter(x => !x.probs.length).map(x => x.d), keepMeal: new Set(good.filter(x => x.keepMeal).map(x => x.d.id)), names: D.map(r => r['名稱']), ings: newIngs, errors, skipped };
 }
-g.VMLogic = { MEAL, MEAL_TAG, mealTag, addDays, dayGap, sortMeals, normMenu, nextMeal, repeats, baseOf, mealCfg, monthOf, parseMonths, checkImport, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
+/* 整併：檔案有「整併」工作表時使用。同名的更新內容並保留照片，重複的併入另一道；檔案沒提到的料理一律保留 */
+const isMerge = sheets => !!sheets['整併'];
+function checkMerge(sheets, ings, dishes, details, sets, newId) {
+  const r = checkImport(sheets, ings, dishes, sets, newId, true), add = [], update = [], byName = n => Object.values(dishes).find(d => norm(d.n) === norm(n)), notes = [];
+  let same = 0; const bag = a => JSON.stringify([...a].sort((x, y) => x[0] < y[0] ? -1 : 1));
+  r.dishes.forEach(d => {
+    const o = details[d.id]; if (!o) return void add.push(d);
+    const n = { ...o, n: d.n, c: d.c, w: d.w, ing: d.ing, sub: d.sub.length ? d.sub : o.sub, steps: d.steps, note: d.note, me: r.keepMeal.has(d.id) ? o.me || '' : d.me }, diff = [];
+    if (o.c !== n.c) diff.push(`類別改為${n.c}`); if (mealTag(o) !== mealTag(n)) diff.push(`餐別改為${MEAL_TAG[mealTag(n)]}`); if (o.w !== n.w) diff.push(`成品 ${o.w} → ${n.w} 克`);
+    if (bag(o.ing) !== bag(n.ing) || bag(o.sub) !== bag(n.sub)) diff.push('用料'); if (o.steps.join('\n') !== n.steps.join('\n')) diff.push('做法'); if ((o.note || '') !== n.note) diff.push('備註');
+    if (diff.length) update.push({ d: n, diff }); else same++; });
+  const rows = sheets['整併'], h = rows.findIndex(x => x.includes('重複的料理') && x.includes('併入')); if (h < 0) throw Object.assign(new Error('「整併」工作表缺少欄位：重複的料理、併入'), { friendly: true });
+  const col = k => rows[h].indexOf(k), drop = [], inFile = new Set(r.names.map(norm));
+  rows.slice(h + 1).filter(x => x[col('重複的料理')]).forEach(x => {
+    const a = x[col('重複的料理')], b = x[col('併入')] || '', from = byName(a), to = byName(b) || add.find(d => norm(d.n) === norm(b));
+    if (!from) return void notes.push(`「${a}」已經不在網站上，不用處理`); if (inFile.has(norm(a))) return void r.errors.push(`整併「${a}」：同時列在「料理」工作表，請先決定要不要保留`);
+    if (!to) return void r.errors.push(`整併「${a}」：找不到要併入的「${b || '未填'}」`); if (to.id === from.id) return void r.errors.push(`整併「${a}」：不能併入自己`);
+    if (drop.some(y => y.from === from.id)) return void r.errors.push(`整併「${a}」：重複列出`);
+    drop.push({ from: from.id, to: to.id, a: from.n, b: to.n, ph: from.ph ? (dishes[to.id] || {}).ph ? 'keep' : 'move' : '', on: (x[col('執行')] || '是') === '是' }); });
+  drop.forEach(x => { if (drop.some(y => y.from === x.to)) { r.errors.push(`整併「${x.a}」：要併入的「${x.b}」也列為重複`); x.bad = true; } });
+  const gone = new Set(drop.map(x => x.from)), known = new Set(r.dishes.map(d => d.id));
+  return { add, update, same, drop: drop.filter(x => !x.bad), ings: r.ings, errors: r.errors, notes, rest: Object.values(dishes).filter(d => !gone.has(d.id) && !known.has(d.id) && !inFile.has(norm(d.n))).map(d => d.n) };
+}
+/* 依勾選結果算出要寫入的內容；menus 是完整菜單，photos 是要移轉的照片 */
+function planMerge(c, details, menus, photos, now) {
+  const to = Object.fromEntries(c.drop.map(x => [x.from, x.to])), up = Object.fromEntries(c.update.map(d => [d.id, d])), add = c.add.map(d => ({ ...d })), got = {};
+  const swap = list => { const out = []; list.forEach(([id, f]) => { const k = to[id] || id, e = out.find(x => x[0] === k); if (e) e[1] += f; else out.push([k, f]); }); return out; };
+  Object.values(details).forEach(d => { if (!to[d.id] && (up[d.id] || d).sub.some(s => to[s[0]])) up[d.id] = { ...(up[d.id] || d) }; });
+  c.drop.forEach(x => { if (x.ph !== 'move' || !photos[x.from] || got[x.to]) return; got[x.to] = photos[x.from]; const n = add.find(d => d.id === x.to); if (n) n.ph = now; else up[x.to] = { ...(up[x.to] || details[x.to]), ph: now }; });
+  [...Object.values(up), ...add].forEach(d => { d.sub = swap(d.sub); });
+  const M = menus.filter(m => m.meals.some(x => x.dishes.some(d => to[d.id]))).map(m => ({ ...m, meals: m.meals.map(x => { const seen = new Set(x.dishes.filter(d => !to[d.id]).map(d => d.id)); return { ...x, dishes: x.dishes.filter(d => { if (!to[d.id]) return true; if (seen.has(to[d.id])) return false; seen.add(to[d.id]); return true; }).map(d => to[d.id] ? { ...d, id: to[d.id] } : d) }; }) }));
+  return { update: Object.values(up), dishes: add, ings: c.ings, drop: Object.keys(to), photos: got, menus: M };
+}
+g.VMLogic = { MEAL, MEAL_TAG, mealTag, addDays, dayGap, sortMeals, normMenu, nextMeal, repeats, baseOf, mealCfg, monthOf, parseMonths, checkImport, isMerge, checkMerge, planMerge, MENU_CFG, isBowl, planMenu, FORBID, norm, taipeiMonth, summary, allIngs, makesCycle, findIngs, search, needs, plan, tags, seasonal, inSeason, monthText, kg, jin };
 })(typeof window === 'undefined' ? globalThis : window);

@@ -59,6 +59,18 @@ function batchPacks(b) {
   return { packs, keys: Object.keys(packs) };
 }
 
+/* 整併：更新、移除、新增一次算好，再一起寫入 */
+function mergePacks(b) {
+  const packs = {}, load = k => packs[k] || (packs[k] = Object.fromEntries(Object.values(S.dishes).filter(d => S.packOf[d.id] === k).map(d => [d.id, d])));
+  b.update.forEach(d => { load(S.packOf[d.id])[d.id] = L.summary(d, S.dishes[d.id].r + 1); });
+  b.drop.forEach(id => { delete load(S.packOf[id])[id]; });
+  let no = Math.max(0, ...Object.keys(S.ver).filter(k => /^d\d+$/.test(k)).map(k => +k.slice(1)));
+  b.dishes.forEach(d => { if (Object.keys(load('d' + no)).length >= PACK_MAX) no++; load('d' + no)[d.id] = L.summary(d, 1); });
+  if (b.ings.length) packs.ing = { ...S.ings, ...Object.fromEntries(b.ings.map(i => [i.id, i])) };
+  if (b.menus.length) { packs.menus = { ...S.menus }; b.menus.forEach(m => putMenu(m, S.menus[m.id].r, packs.menus)); }
+  return { packs, keys: Object.keys(packs) };
+}
+
 /* ================= 示範模式 ================= */
 function demoBackend() {
   const KEY = 'vm-demo-data'; let db;
@@ -85,6 +97,8 @@ function demoBackend() {
     async setShop(id, days) { const s = db.shop[id] = db.shop[id] || {}; s.days = s.days || {}; Object.entries(days).forEach(([d, x]) => { s.days[d] = { ...s.days[d], ...x }; }); save(); },
     async importSeed() { db = { ...seed(), menus: {}, shop: {} }; db.ver.ing = db.ver.d0 = db.ver.menus = Date.now(); db.packs.menus = {}; save(); },
     async importBatch(b) { const o = batchPacks(b); Object.assign(db.packs, copy(o.packs)); b.dishes.forEach(d => { db.dishes[d.id] = copy(d); }); o.keys.forEach(k => { db.ver = bump(db.ver, k); }); save(); },
+    async mergeBatch(b) { const o = mergePacks(b); Object.assign(db.packs, copy(o.packs)); [...b.update, ...b.dishes].forEach(d => { db.dishes[d.id] = copy(d); }); b.menus.forEach(m => { db.menus[m.id] = copy(m); });
+      for (const id of b.drop) { delete db.dishes[id]; await cache.del('demo:' + id); } for (const [id, p] of Object.entries(b.photos)) await cache.set('demo:' + id, p); o.keys.forEach(k => { db.ver = bump(db.ver, k); }); save(); },
     listUsers: async () => [], setRole: async () => {}
   };
 }
@@ -159,6 +173,15 @@ function fireBackend() {
       if (changed) throw fail('資料剛被其他人更新過，沒有匯入。請重新選擇檔案再試一次');
       const o = batchPacks(b);
       b.dishes.forEach(d => t.set(ref('dishes', d.id), { json: JSON.stringify(d) }));
+      Object.entries(o.packs).forEach(([k, x]) => t.set(ref('packs', k), packDoc(x)));
+      t.update(ref('meta', 'version'), Object.fromEntries(o.keys.map(k => [k, (v[k] || 0) + 1]))); }),
+    mergeBatch: b => F.runTransaction(db, async t => {
+      const v = await version(t); if (Object.keys({ ...v, ...S.ver }).some(k => k !== 'cost' && v[k] !== S.ver[k])) throw fail('資料剛被其他人更新過，沒有寫入。請重新選擇檔案再試一次');
+      const o = mergePacks(b);
+      [...b.update, ...b.dishes].forEach(d => t.set(ref('dishes', d.id), { json: JSON.stringify(d) }));
+      b.drop.forEach(id => { t.delete(ref('dishes', id)); t.delete(ref('photos', id)); });
+      Object.entries(b.photos).forEach(([id, data]) => t.set(ref('photos', id), { data }));
+      b.menus.forEach(m => t.set(ref('menus', m.id), { json: JSON.stringify(m), by: m.by || '' }));
       Object.entries(o.packs).forEach(([k, x]) => t.set(ref('packs', k), packDoc(x)));
       t.update(ref('meta', 'version'), Object.fromEntries(o.keys.map(k => [k, (v[k] || 0) + 1]))); }),
     async listUsers() { const s = await F.getDocs(F.query(F.collection(db, 'users'), F.limit(100))); countRead(s.size + 1); return s.docs.map(d => ({ uid: d.id, ...d.data() })); },

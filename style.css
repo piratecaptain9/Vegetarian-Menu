@@ -13,6 +13,7 @@ input,select,textarea{width:100%;min-height:44px;padding:8px 12px;border:1px sol
 input[type=checkbox]{width:20px;min-height:20px;height:20px;margin:0;accent-color:var(--green)}
 label{display:block;font-weight:600;font-size:14px;margin-bottom:12px}label>input,label>select,label>textarea{font-weight:400;font-size:16px;margin-top:4px}
 label.ck{display:inline-flex;gap:6px;align-items:center;font-weight:400;margin:0 14px 8px 0;min-height:32px}
+#iprev label.ck{display:flex;align-items:flex-start;margin:0;padding:6px 0}#iprev label.ck input{margin-top:5px}
 header{background:var(--green-d);color:#fff;position:sticky;top:0;z-index:5}header .in{max-width:1040px;margin:auto;padding:10px 16px;display:flex;align-items:center;gap:20px}
 .brand{font-weight:700;font-size:18px;color:#fff;text-decoration:none;white-space:nowrap}
 nav{display:flex;gap:4px}nav a{color:#dbe9dc;text-decoration:none;padding:8px 14px;border-radius:var(--r)}nav a.on{background:#fff;color:var(--green-d);font-weight:600}

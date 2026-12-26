@@ -140,7 +140,7 @@ async function viewDish(id) {
   <section class="card"><h2>做法</h2>${d.steps.length ? `<ol class="steps">${d.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : '<p class="s">尚未填寫做法。</p>'}
   ${d.sub.length ? `<p style="margin-top:12px"><b>內含料理：</b>${d.sub.map(([k, f]) => S.dishes[k] ? `<a href="#/dish/${encodeURIComponent(k)}">${esc(S.dishes[k].n)}</a> × ${f}` : '').join('、')}</p>` : ''}
   ${d.note ? `<p style="margin-top:12px"><b>備註：</b>${esc(d.note)}</p>` : ''}<p class="s">適用：${L.MEAL_TAG[L.mealTag(d)]}</p>
-  ${/^https?:\/\//.test(d.url) ? `<p class="s noprint"><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">參考食譜</a></p>` : ''}</section></div>`);
+  </section></div>`);
   if (s.ph) loadPhoto(id, my);
 }
 
@@ -183,8 +183,7 @@ async function viewEdit(id) {
   shell(`<button class="back noprint" data-a="back">← 返回</button><h1>${cur.isNew ? '新增料理' : '編輯' + esc(d.n)}</h1><form class="card" data-f="dish"><div class="two"><div>
   <label>料理名稱<input name="n" required maxlength="40" value="${esc(d.n)}"></label><label>類別<select name="c">${opts(VMSeed.cats.map(c => [c, c]), d.c)}</select></label>
   <label>狀態<select name="st">${opts([['draft', '草稿'], ['ok', '已試做']], d.st)}</select></label></div><div>
-  <label>適合餐別<select name="me">${opts(Object.entries(L.MEAL_TAG), L.mealTag(d))}</select></label><label>1 桌成品重量（克）<input name="w" type="number" min="1" required value="${d.w}"></label>
-  <label>參考食譜網址<input name="url" type="url" value="${esc(d.url)}" placeholder="https://"></label></div></div>
+  <label>適合餐別<select name="me">${opts(Object.entries(L.MEAL_TAG), L.mealTag(d))}</select></label><label>1 桌成品重量（克）<input name="w" type="number" min="1" required value="${d.w}"></label></div></div>
   ${S.can.admin() ? `<h2>照片</h2><p class="s">請用自己拍的照片，橫式較適合。系統會自動壓縮，請另外保留原圖。</p><div id="photo" class="photo edit">${d.ph ? '照片載入中…' : '還沒有照片'}</div>
   <div class="acts" style="margin-bottom:20px"><label class="btn">選擇照片<input type="file" accept="image/*" data-c="photo"></label><button type="button" data-a="rmPhoto" hidden>移除照片</button></div>` : ''}
   <h2>用料</h2><p class="s">以 1 桌 10 人份填寫，重量是去皮、去梗後的淨重。最重要的食材放第一列，系統會用它判斷是否當季。</p>
@@ -214,8 +213,7 @@ function readDish(f) {
   if (L.makesCycle(id, sub.map(x => x[0]), S.dishes)) bad('內含料理互相包含，會無法計算用量');
   const steps = v.steps.split('\n').map(x => x.trim()).filter(Boolean);
   if (steps.some(x => L.FORBID.test(x))) bad('做法裡提到五辛或洋蔥，請改寫後再儲存');
-  if (v.url && !/^https?:\/\//.test(v.url)) bad('網址要以 http 或 https 開頭');
-  return { id, n: name, c: v.c, mode: cur.d.mode || 'TB', me: v.me, w: Number(v.w), ing, sub, steps, note: v.note.trim(), url: v.url.trim(), st: v.st, ph: cur.photo ? Date.now() : cur.photo === null ? 0 : cur.d.ph || 0 };
+  return { id, n: name, c: v.c, mode: cur.d.mode || 'TB', me: v.me, w: Number(v.w), ing, sub, steps, note: v.note.trim(), url: cur.d.url || '', st: v.st, ph: cur.photo ? Date.now() : cur.photo === null ? 0 : cur.d.ph || 0 };
 }
 
 /* ---------- 食材 ---------- */
@@ -372,7 +370,7 @@ function viewAdmin() {
   if (!S.can.admin()) return shell('<div class="card"><p>只有管理者可以使用這個頁面。</p></div>');
   const bin = Object.values(S.menus).filter(m => m.x).sort((a, b) => b.x - a.x);
   shell(`<h1>管理</h1><section class="card"><h2>首批資料</h2>${S.demo ? '<p>將示範資料恢復成原始內容，你在示範模式做的修改會清除。</p><button data-a="seed">恢復原始資料</button>' : S.empty ? '<p>匯入 95 種食材和 65 道料理草稿。產季是參考值，匯入後可以修改。</p><button class="main" data-a="seed">匯入首批資料</button>' : `<p>資料庫已有 ${Object.keys(S.ings).length} 種食材、${Object.keys(S.dishes).length} 道料理。</p>`}</section>
-  ${S.empty ? '' : `<section class="card"><h2>批次匯入料理</h2><p>選擇 Excel 檔（.xlsx），系統會先檢查並列出結果，按下「匯入」才會寫入。同名的料理和食材不會被覆蓋。</p>
+  ${S.empty ? '' : `<section class="card"><h2>批次匯入料理</h2><p>選擇 Excel 檔（.xlsx），系統會先檢查並列出結果，按下「匯入」才會寫入。同名的料理和食材不會被覆蓋。如果檔案裡有「整併」工作表，會改用整併方式：同名的更新內容、照片保留，重複的可以併成一道。</p>
   <div class="acts"><label class="btn">選擇 Excel 檔<input type="file" accept=".xlsx" data-c="xlsx"></label><a class="btn" href="import-template.xlsx" download="料理匯入範本.xlsx">下載空白範本</a></div><p class="err" id="ierr" role="alert"></p><div id="iprev" aria-live="polite"></div></section>`}
   ${bin.length ? `<section class="card"><h2>已刪除的菜單</h2><ul class="list">${bin.map(m => `<li><div class="row"><b>${esc(m.t)}</b><span class="s">${spanText(m)}${m.bn ? '・' + esc(m.bn) : ''}</span><span class="end"><button data-a="binBack" data-v="${esc(m.id)}">救回</button><button class="bad" data-a="binDel" data-v="${esc(m.id)}">永久刪除</button></span></div></li>`).join('')}</ul></section>` : ''}
   <section class="card"><h2>工作帳號</h2>${S.demo ? '<p class="s">連接 Firebase 後，可以在這裡核准烹飪組長的帳號。</p>' : '<p class="s">帳號名單只在按下按鈕時讀取，最多顯示 100 人。</p><button data-a="users">載入帳號名單</button><div id="users"></div>'}</section>
@@ -398,6 +396,16 @@ const leave = h => trail.length > 1 && trail[trail.length - 2].h === h ? history
 const goto = h => { if (location.hash === h) render(); else location.hash = h; };
 const ACT = {
   install: b => busy(b, install), noInstall: b => { boxMark('off'); b.closest('.install').remove(); },
+  doMerge: b => { const { merge: r, D } = cur, on = k => $$(`[data-m=${k}]`).filter(x => x.checked).map(x => r[k][+x.value]), c = { drop: on('drop'), update: on('update').map(x => x.d), add: on('add'), ings: r.ings };
+    const lost = c.drop.find(x => !S.dishes[x.to] && !c.add.some(d => d.id === x.to)); if (lost) { $('#ierr').textContent = `「${lost.a}」要併入的「${lost.b}」沒有勾選新增，請勾選，或取消這一項`; return; }
+    if (!c.drop.length && !c.update.length && !c.add.length) { $('#ierr').textContent = '沒有勾選任何項目'; return; }
+    if (!confirm(`確定整併嗎？\n移除重複 ${c.drop.length} 道、更新 ${c.update.length} 道、新增 ${c.add.length} 道。\n移除後無法在網站上復原，系統會先下載一份備份。`)) return;
+    return busy(b, async () => { const photos = {}, menus = [];
+      for (const x of c.drop) if (x.ph) { const p = await S.photo(x.from); if (!p) throw Object.assign(new Error(`讀不到「${x.a}」的照片，沒有寫入，請稍後再試`), { friendly: true }); photos[x.from] = p; }
+      if (c.drop.length) for (const id of Object.keys(S.menus)) menus.push(await S.menu(id));
+      saveFile(`蔬食菜單備份_${today()}.json`, JSON.stringify({ at: new Date().toISOString(), ings: S.ings, dishes: D, menus, removedPhotos: photos }));
+      await S.be.mergeBatch(L.planMerge(c, D, menus, photos, Date.now())); cur = {}; await S.sync(); if (route()[0] !== 'admin') return; viewAdmin();
+      $('#iprev').innerHTML = `<p><b>整併完成：</b>移除重複 ${c.drop.length} 道、更新 ${c.update.length} 道、新增 ${c.add.length} 道，現在共 ${Object.keys(S.dishes).length} 道。<a href="#/dishes">查看料理</a></p>`; }, $('#ierr')); },
   doImport: b => busy(b, async () => { const r = cur.batch; await S.be.importBatch(r); cur.batch = null; await S.sync(); if (route()[0] !== 'admin') return; viewAdmin();
     $('#iprev').innerHTML = `<p><b>匯入完成：</b>${r.dishes.length} 道料理、${r.ings.length} 種食材。<a href="#/dishes">查看料理</a></p>`; }, $('#ierr')),
   back: () => { if (cur && cur.dirty && ['edit', 'medit', 'mcopy'].includes(route()[0]) && !confirm('還沒儲存，確定離開嗎？剛才修改的內容會消失。')) return; trail.length > 1 ? history.back() : swap(parent()); },
@@ -435,9 +443,23 @@ const INPUT = { mset: () => { readSet(); drawRows(); }, pick: pickList, home: e 
   scale: e => { const n = Math.floor(Number(e.value)); if (n >= 1 && n <= 2000) { scale.n = n; $('#use').innerHTML = useTable(); } } };
 const row = e => cur.M.dishes.find(x => x.id === e.dataset.id);
 const lines = (t, a) => a.length ? `<details ${a.length <= 8 || t.startsWith('有問題') ? 'open' : ''}><summary>${t}（${a.length}）</summary><ul>${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
+/* ---------- 整併 ---------- */
+const allDetails = async () => { const out = {}, ids = Object.keys(S.dishes); for (let i = 0; i < ids.length; i += 10) await Promise.all(ids.slice(i, i + 10).map(async id => { Object.assign(out, await S.details(id)); })); return out; };
+async function mergePreview(sheets, name) {
+  const D = await allDetails(), r = L.checkMerge(sheets, S.ings, S.dishes, D, VMSeed, newId); cur = { merge: r, D };
+  const tick = (k, i, on, t, s) => `<label class="ck"><input type="checkbox" data-m="${k}" value="${i}" ${on ? 'checked' : ''}><span>${esc(t)}${s ? `<br><span class="s">${esc(s)}</span>` : ''}</span></label>`;
+  const part = (t, k, a, f) => a.length ? `<details ${a.length <= 20 ? 'open' : ''}><summary>${t}（${a.length}）</summary>${a.map((x, i) => tick(k, i, ...f(x))).join('')}</details>` : '';
+  $('#iprev').innerHTML = `<p><b>${esc(name)}</b>：整併預覽，還沒有寫入。不想處理的項目請取消勾選。</p>${lines('有問題，不會處理', r.errors)}
+  ${part('重複的料理，移除並併入另一道', 'drop', r.drop, x => [x.on, `${x.a} → ${x.b}`, x.ph === 'move' ? `照片會移到「${x.b}」` : x.ph === 'keep' ? `「${x.b}」已有照片，「${x.a}」的照片會一起移除` : ''])}
+  ${part('內容有變，用 Excel 更新，照片保留', 'update', r.update, x => [true, x.d.n, x.diff.join('、')])}${part('新增的料理', 'add', r.add, d => [true, d.n, d.c])}${lines('要新增的食材', r.ings.map(i => i.n))}
+  <p class="s">內容相同，不用改：${r.same} 道</p>${r.rest.length ? `<details><summary>Excel 沒有提到，全部保留（${r.rest.length}）</summary><p>${r.rest.map(esc).join('、')}</p></details>` : ''}${lines('略過', r.notes)}
+  <div class="acts"><button class="main" data-a="doMerge">下載備份並整併</button></div>`;
+}
+function saveFile(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 const CHANGE = {
   xlsx: async e => { const f = e.files[0]; if (!f) return; $('#iprev').innerHTML = '<p class="s">檢查中…</p>';
     const ok = await busy(e, async () => { const sheets = await VMXlsx(f); await S.sync(); if (S.stale) throw Object.assign(new Error('目前連不上資料庫，請稍後再匯入'), { friendly: true });
+      if (L.isMerge(sheets)) { await mergePreview(sheets, f.name); return true; }
       const r = L.checkImport(sheets, S.ings, S.dishes, VMSeed, newId); cur = { batch: r }; const n = r.dishes.length, m = r.ings.length;
       $('#iprev').innerHTML = `<p><b>${esc(f.name)}</b>：可以匯入 ${n} 道料理、${m} 種新食材。</p>${lines('有問題，不會匯入', r.errors)}${lines('已經存在，會略過', r.skipped)}${lines('要匯入的料理', r.dishes.map(d => `${d.n}（${d.c}）`))}${lines('要新增的食材', r.ings.map(i => i.n))}
       ${n || m ? `<button class="main" data-a="doImport" style="margin-top:10px">匯入 ${[n ? n + ' 道料理' : '', m ? m + ' 種食材' : ''].filter(Boolean).join('、')}</button>` : '<p>沒有可以匯入的內容。</p>'}`; return true; }, $('#ierr'));
